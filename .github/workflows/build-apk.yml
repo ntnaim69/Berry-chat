@@ -27,10 +27,39 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore debug signing keystore
+      - name: Restore or generate debug signing keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+          if [ -f debug.keystore ]; then
+            echo "Using existing debug.keystore"
+          elif [ -f debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          elif [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d '\r\n' | base64 -d > debug.keystore
+            echo "Restored debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64"
+          else
+            echo "Generating Android debug keystore for CI build..."
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storetype PKCS12 \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            {
+              echo "### Note for Google Sign-In"
+              echo "A fresh temporary debug keystore was generated because \`debug.keystore.base64\` was not present in the repository."
+              echo "To enable Google Sign-In in this APK, add the contents of \`debug.keystore.base64\` as a GitHub Actions secret named \`DEBUG_KEYSTORE_BASE64\` and re-run this workflow (recommended), or add the SHA-1 below to your Android app in Firebase Console."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          SHA1=$(LC_ALL=C keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' || true)
+          if [ -n "$SHA1" ]; then
+            echo "**Signing SHA-1:** \`$SHA1\`" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Accept Android SDK licenses
@@ -43,7 +72,7 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug --no-daemon
 
       - name: Copy APK with clean filename
         run: |
