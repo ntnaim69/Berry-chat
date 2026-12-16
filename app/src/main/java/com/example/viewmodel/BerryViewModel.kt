@@ -1,0 +1,706 @@
+package com.example.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.BerryRepository
+import com.example.data.ChatNotificationHelper
+import com.example.data.GoogleAuthHelper
+import com.example.data.LocalPrefsRepository
+import com.example.model.AppConfig
+import com.example.model.ChatListItem
+import com.example.model.ChatMessage
+import com.example.model.Conversation
+import com.example.model.EncodedMedia
+import com.example.model.LoadState
+import com.example.model.MessageType
+import com.example.model.PrivateUser
+import com.example.model.PublicProfile
+import com.example.model.buildConversationId
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+class BerryViewModel(
+    val myUid: String,
+    private val appContext: Context,
+    private val repository: BerryRepository,
+    private val localPrefs: LocalPrefsRepository,
+) : ViewModel() {
+
+    private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
+
+    private val _profileCache = MutableStateFlow<Map<String, PublicProfile>>(emptyMap())
+    val profileCache: StateFlow<Map<String, PublicProfile>> = _profileCache.asStateFlow()
+
+    private val profileListeners = mutableMapOf<String, Job>()
+
+    private val _activePartnerUid = MutableStateFlow<String?>(null)
+    val activePartnerUid: StateFlow<String?> = _activePartnerUid.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<PublicProfile>>(emptyList())
+    val searchResults: StateFlow<List<PublicProfile>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _discoverablePeople = MutableStateFlow<List<PublicProfile>>(emptyList())
+    val discoverablePeople: StateFlow<List<PublicProfile>> = _discoverablePeople.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _adminUsersState = MutableStateFlow<LoadState<List<PublicProfile>>>(LoadState.Loading)
+    val adminUsersState: StateFlow<LoadState<List<PublicProfile>>> = _adminUsersState.asStateFlow()
+
+    val appConfig: StateFlow<AppConfig> = repository.observeAppConfig()
+        .catch { e ->
+            if (e is CancellationException && e.cause == null) throw e
+            emit(AppConfig.Default)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppConfig.Default)
+
+    private var typingClearJob: Job? = null
+    private var initialConvLoaded = false
+    private val lastNotifiedStamp = mutableMapOf<String, Long>()
+
+    private val _retryTick = MutableStateFlow(0)
+
+    val myProfileState: StateFlow<LoadState<PublicProfile?>> = _retryTick
+        .flatMapLatest {
+            repository.observePublicProfile(myUid)
+                .map<PublicProfile?, LoadState<PublicProfile?>> { LoadState.Success(it) }
+                .catch { e ->
+                    if (e is CancellationException) {
+                        val root = e.cause
+                        if (root == null) throw e
+                        emit(LoadState.Error(root.message ?: "Unable to load profile."))
+                    } else {
+                        emit(LoadState.Error(e.message ?: "Unable to load profile."))
+                    }
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
+
+    val myPrivateState: StateFlow<PrivateUser?> = _retryTick
+        .flatMapLatest {
+            repository.observePrivateUser(myUid)
+                .onEach { user ->
+                    if (user != null) {
+                        localPrefs.setDarkMode(user.darkMode)
+                        localPrefs.setRememberSession(user.rememberSession)
+                        user.blockedUids.forEach { ensureProfileObserved(it) }
+                    }
+                }
+                .catch { e ->
+                    if (e is CancellationException && e.cause == null) throw e
+                    emit(null)
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val conversationsState: StateFlow<LoadState<List<Conversation>>> = _retryTick
+        .flatMapLatest {
+            repository.observeConversations(myUid)
+                .onEach { list ->
+                    list.forEach { conv ->
+                        val partner = conv.partnerUid(myUid)
+                        if (partner.isNotEmpty()) ensureProfileObserved(partner)
+                    }
+                    handleIncomingNotifications(list)
+                }
+                .map<List<Conversation>, LoadState<List<Conversation>>> { LoadState.Success(it) }
+                .catch { e ->
+                    if (e is CancellationException) {
+                        val root = e.cause
+                        if (root == null) throw e
+                        emit(LoadState.Error(root.message ?: "Unable to load conversations."))
+                    } else {
+                        emit(LoadState.Error(e.message ?: "Unable to load conversations."))
+                    }
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
+
+    val chatListItems: StateFlow<LoadState<List<ChatListItem>>> = combine(
+        conversationsState,
+        profileCache,
+    ) { state, cache ->
+        when (state) {
+            is LoadState.Loading -> LoadState.Loading
+            is LoadState.Error -> state
+            is LoadState.Success -> LoadState.Success(
+                state.data.map { conv ->
+                    val partnerUid = conv.partnerUid(myUid)
+                    ChatListItem(
+                        conversation = conv,
+                        partner = cache[partnerUid],
+                        partnerUid = partnerUid,
+                    )
+                },
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
+
+    val activeConversation: StateFlow<Conversation?> = combine(
+        activePartnerUid,
+        conversationsState,
+    ) { partnerUid, state ->
+        if (partnerUid.isNullOrBlank()) null
+        else (state as? LoadState.Success)?.data?.firstOrNull { it.partnerUid(myUid) == partnerUid }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val activePartner: StateFlow<PublicProfile?> = combine(
+        activePartnerUid,
+        profileCache,
+    ) { partnerUid, cache ->
+        partnerUid?.let { cache[it] }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val activeMessages: StateFlow<LoadState<List<ChatMessage>>> = combine(
+        activePartnerUid,
+        _retryTick,
+    ) { partnerUid, _ -> partnerUid }
+        .flatMapLatest { partnerUid ->
+            if (partnerUid.isNullOrBlank()) {
+                flowOf(LoadState.Success(emptyList()))
+            } else {
+                val convId = buildConversationId(myUid, partnerUid)
+                repository.observeMessages(myUid, convId)
+                    .map<List<ChatMessage>, LoadState<List<ChatMessage>>> { LoadState.Success(it) }
+                    .catch { e ->
+                        if (e is CancellationException) {
+                            val root = e.cause
+                            if (root == null) throw e
+                            emit(LoadState.Error(root.message ?: "Unable to load messages."))
+                        } else {
+                            emit(LoadState.Error(e.message ?: "Unable to load messages."))
+                        }
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
+
+    init {
+        refreshDiscoverable()
+        viewModelScope.launch {
+            _searchQuery
+                .debounce(260)
+                .distinctUntilChanged()
+                .collect { query ->
+                    if (query.isBlank()) {
+                        _searchResults.value = emptyList()
+                        _isSearching.value = false
+                    } else {
+                        _isSearching.value = true
+                        val result = repository.searchUsers(myUid, query)
+                        result.onSuccess { list ->
+                            _searchResults.value = list
+                            _profileCache.update { cache ->
+                                cache + list.associateBy { it.uid }
+                            }
+                        }.onFailure { err ->
+                            emitMessage(err.message ?: "Search failed.")
+                        }
+                        _isSearching.value = false
+                    }
+                }
+        }
+    }
+
+    fun retry() {
+        _retryTick.update { it + 1 }
+        refreshDiscoverable()
+    }
+
+    fun refreshDiscoverable() {
+        viewModelScope.launch {
+            val list = repository.loadDiscoverablePeople(myUid)
+            _discoverablePeople.value = list
+            _profileCache.update { it + list.associateBy { p -> p.uid } }
+        }
+    }
+
+    fun emitMessage(text: String) {
+        _snackbar.tryEmit(text)
+    }
+
+    fun refreshAdminUsers() {
+        viewModelScope.launch {
+            _adminUsersState.value = LoadState.Loading
+            repository.adminLoadAllProfiles()
+                .onSuccess { list ->
+                    _adminUsersState.value = LoadState.Success(list)
+                    _profileCache.update { it + list.associateBy { p -> p.uid } }
+                }
+                .onFailure { err ->
+                    _adminUsersState.value = LoadState.Error(err.message ?: "Unable to load users.")
+                }
+        }
+    }
+
+    fun saveAppConfig(config: AppConfig) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveAppConfig(myUid, config)
+            _isBusy.value = false
+            res.onSuccess { emitMessage("Settings saved to cloud") }
+                .onFailure { emitMessage(it.message ?: "Failed to save settings.") }
+        }
+    }
+
+    fun adminSetUserDiscoverable(targetUid: String, discoverable: Boolean) {
+        viewModelScope.launch {
+            repository.adminSetUserDiscoverable(targetUid, discoverable)
+                .onSuccess {
+                    _adminUsersState.update { state ->
+                        if (state is LoadState.Success) {
+                            LoadState.Success(
+                                state.data.map { if (it.uid == targetUid) it.copy(discoverable = discoverable) else it },
+                            )
+                        } else state
+                    }
+                    emitMessage(if (discoverable) "User visible in search" else "User hidden from search")
+                }
+                .onFailure { emitMessage(it.message ?: "Failed to update user.") }
+        }
+    }
+
+    fun ensureProfileObserved(uid: String) {
+        if (uid.isBlank() || uid == myUid || profileListeners.containsKey(uid)) return
+        profileListeners[uid] = viewModelScope.launch {
+            repository.observePublicProfile(uid)
+                .catch { e ->
+                    if (e is CancellationException && e.cause == null) throw e
+                }
+                .collect { profile ->
+                    if (profile != null) {
+                        _profileCache.update { it + (uid to profile) }
+                    }
+                }
+        }
+    }
+
+    fun setActivePartner(partnerUid: String?) {
+        val previous = _activePartnerUid.value
+        if (previous != null && previous != partnerUid) {
+            setTyping(previous, false)
+        }
+        _activePartnerUid.value = partnerUid
+        if (partnerUid != null) {
+            ensureProfileObserved(partnerUid)
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    suspend fun checkUsernameAvailable(handle: String): Boolean {
+        return repository.isUsernameAvailable(handle, myUid).getOrDefault(false)
+    }
+
+    fun createProfile(
+        email: String,
+        fullName: String,
+        username: String,
+        phone: String?,
+        bio: String,
+        photoData: String?,
+        darkMode: Boolean,
+        rememberSession: Boolean,
+        onSuccess: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createUserProfileAtomic(
+                uid = myUid,
+                email = email,
+                fullName = fullName,
+                rawUsername = username,
+                phone = phone,
+                bio = bio,
+                photoData = photoData,
+                darkMode = darkMode,
+                rememberSession = rememberSession,
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                refreshDiscoverable()
+                onSuccess()
+            }.onFailure {
+                emitMessage(it.message ?: "Failed to create profile.")
+            }
+        }
+    }
+
+    fun updateProfile(
+        fullName: String,
+        username: String,
+        bio: String,
+        phone: String?,
+        photoChanged: Boolean,
+        photoData: String?,
+        onSuccess: () -> Unit,
+    ) {
+        val current = (myProfileState.value as? LoadState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateProfile(
+                uid = myUid,
+                oldUsername = current.username,
+                fullName = fullName,
+                rawNewUsername = username,
+                bio = bio,
+                phone = phone,
+                photoChanged = photoChanged,
+                newPhotoData = photoData,
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                emitMessage("Profile updated")
+                onSuccess()
+            }.onFailure {
+                emitMessage(it.message ?: "Could not update profile.")
+            }
+        }
+    }
+
+    fun setPresence(online: Boolean) {
+        if ((myProfileState.value as? LoadState.Success)?.data == null) return
+        viewModelScope.launch {
+            repository.updatePresence(myUid, online)
+        }
+    }
+
+    fun setDarkMode(enabled: Boolean) {
+        viewModelScope.launch {
+            localPrefs.setDarkMode(enabled)
+            if (myPrivateState.value != null) {
+                repository.updatePrivateSettings(myUid, darkMode = enabled)
+            }
+        }
+    }
+
+    fun setRememberSession(enabled: Boolean) {
+        viewModelScope.launch {
+            localPrefs.setRememberSession(enabled)
+            if (myPrivateState.value != null) {
+                repository.updatePrivateSettings(myUid, rememberSession = enabled)
+            }
+        }
+    }
+
+    fun setNotifyMessages(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updatePrivateSettings(myUid, notifyMessages = enabled)
+                .onFailure { emitMessage(it.message ?: "Failed to update notification setting.") }
+        }
+    }
+
+    fun setReadReceipts(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updatePrivateSettings(myUid, readReceipts = enabled)
+                .onFailure { emitMessage(it.message ?: "Failed to update privacy setting.") }
+        }
+    }
+
+    fun setShowOnlineStatus(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updatePublicPrivacy(myUid, showOnlineStatus = enabled)
+                .onFailure { emitMessage(it.message ?: "Failed to update privacy setting.") }
+        }
+    }
+
+    fun setDiscoverable(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updatePublicPrivacy(myUid, discoverable = enabled)
+                .onFailure { emitMessage(it.message ?: "Failed to update privacy setting.") }
+        }
+    }
+
+    fun sendTextMessage(
+        partnerUid: String,
+        text: String,
+        replyTo: ChatMessage? = null,
+        onSent: () -> Unit = {},
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val replySender = replyTo?.let { resolveSenderName(it.senderUid) }
+        viewModelScope.launch {
+            val res = repository.sendMessage(
+                myUid = myUid,
+                partnerUid = partnerUid,
+                messageType = MessageType.TEXT,
+                text = clean,
+                replyTo = replyTo,
+                replySenderName = replySender,
+            )
+            res.onSuccess { onSent() }
+                .onFailure { emitMessage(it.message ?: "Failed to send message.") }
+        }
+    }
+
+    fun sendMediaMessage(
+        partnerUid: String,
+        messageType: String,
+        media: EncodedMedia,
+        caption: String = "",
+        voiceDurationSec: Int? = null,
+        replyTo: ChatMessage? = null,
+        onDone: () -> Unit = {},
+    ) {
+        val replySender = replyTo?.let { resolveSenderName(it.senderUid) }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.sendMessage(
+                myUid = myUid,
+                partnerUid = partnerUid,
+                messageType = messageType,
+                text = caption,
+                media = media,
+                voiceDurationSec = voiceDurationSec,
+                replyTo = replyTo,
+                replySenderName = replySender,
+            )
+            _isBusy.value = false
+            res.onSuccess { onDone() }
+                .onFailure { emitMessage(it.message ?: "Failed to send attachment.") }
+        }
+    }
+
+    fun forwardMessage(targetPartnerUid: String, original: ChatMessage, onDone: () -> Unit) {
+        if (original.deleted) {
+            emitMessage("Cannot forward an unsent message.")
+            return
+        }
+        val media = original.mediaData?.let {
+            EncodedMedia(
+                base64 = it,
+                mimeType = original.mediaMime ?: "application/octet-stream",
+                fileName = original.fileName ?: "attachment",
+                sizeBytes = original.fileSizeBytes ?: 0L,
+            )
+        }
+        viewModelScope.launch {
+            val res = repository.sendMessage(
+                myUid = myUid,
+                partnerUid = targetPartnerUid,
+                messageType = original.messageType,
+                text = original.text,
+                media = media,
+                voiceDurationSec = original.voiceDurationSec,
+                forwarded = true,
+            )
+            res.onSuccess {
+                emitMessage("Message forwarded")
+                onDone()
+            }.onFailure {
+                emitMessage(it.message ?: "Failed to forward message.")
+            }
+        }
+    }
+
+    fun editMessage(partnerUid: String, message: ChatMessage, newText: String, isLatest: Boolean) {
+        val convId = buildConversationId(myUid, partnerUid)
+        viewModelScope.launch {
+            repository.editMessage(convId, message.id, newText, isLatest)
+                .onFailure { emitMessage(it.message ?: "Failed to edit message.") }
+        }
+    }
+
+    fun unsendMessage(partnerUid: String, message: ChatMessage, isLatest: Boolean) {
+        val convId = buildConversationId(myUid, partnerUid)
+        viewModelScope.launch {
+            repository.unsendMessage(convId, message.id, isLatest)
+                .onFailure { emitMessage(it.message ?: "Failed to unsend message.") }
+        }
+    }
+
+    fun toggleReaction(partnerUid: String, message: ChatMessage, emoji: String) {
+        val convId = buildConversationId(myUid, partnerUid)
+        viewModelScope.launch {
+            repository.toggleReaction(convId, message.id, message.reactions, myUid, emoji)
+                .onFailure { emitMessage(it.message ?: "Failed to react.") }
+        }
+    }
+
+    fun markActiveChatRead(partnerUid: String, messages: List<ChatMessage>) {
+        val conv = activeConversation.value
+        val convId = buildConversationId(myUid, partnerUid)
+        val sendReceipts = myPrivateState.value?.readReceipts ?: true
+        val hasUnread = (conv?.unreadCountFor(myUid) ?: 0L) > 0L
+        viewModelScope.launch {
+            repository.markMessagesDeliveredAndSeen(
+                conversationId = convId,
+                myUid = myUid,
+                partnerUid = partnerUid,
+                messages = messages,
+                sendReadReceipts = sendReceipts,
+                hasUnread = hasUnread,
+            )
+        }
+    }
+
+    fun onComposerTextChanged(partnerUid: String, hasText: Boolean) {
+        if (activeConversation.value == null) return
+        typingClearJob?.cancel()
+        if (hasText) {
+            setTyping(partnerUid, true)
+            typingClearJob = viewModelScope.launch {
+                delay(3_200)
+                setTyping(partnerUid, false)
+            }
+        } else {
+            setTyping(partnerUid, false)
+        }
+    }
+
+    private fun setTyping(partnerUid: String, typing: Boolean) {
+        val convId = buildConversationId(myUid, partnerUid)
+        viewModelScope.launch {
+            repository.setTyping(convId, myUid, typing)
+        }
+    }
+
+    fun toggleBlockUser(targetUid: String, block: Boolean, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.setBlockedUser(myUid, targetUid, block)
+                .onSuccess {
+                    emitMessage(if (block) "User blocked" else "User unblocked")
+                    onDone()
+                }
+                .onFailure { emitMessage(it.message ?: "Could not update block status.") }
+        }
+    }
+
+    fun deleteConversation(partnerUid: String, onDone: () -> Unit = {}) {
+        val convId = buildConversationId(myUid, partnerUid)
+        viewModelScope.launch {
+            repository.deleteConversation(convId, myUid)
+                .onSuccess {
+                    emitMessage("Conversation deleted")
+                    onDone()
+                }
+                .onFailure { emitMessage(it.message ?: "Could not delete conversation.") }
+        }
+    }
+
+    fun signOut(context: Context) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                runCatching { repository.updatePresence(myUid, false) }
+                GoogleAuthHelper.signOutGoogle(context)
+            }
+        }
+    }
+
+    fun deleteAccount(context: Context, onError: (String) -> Unit) {
+        val username = (myProfileState.value as? LoadState.Success)?.data?.username
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteAccountData(myUid, username)
+            if (res.isFailure) {
+                _isBusy.value = false
+                onError(res.exceptionOrNull()?.message ?: "Could not delete account data.")
+                return@launch
+            }
+            withContext(NonCancellable) {
+                runCatching { Firebase.auth.currentUser?.delete()?.await() }
+                GoogleAuthHelper.signOutGoogle(context)
+            }
+            _isBusy.value = false
+        }
+    }
+
+    private fun resolveSenderName(uid: String): String {
+        if (uid == myUid) {
+            return (myProfileState.value as? LoadState.Success)?.data?.fullName
+                ?.takeIf { it.isNotBlank() } ?: "You"
+        }
+        return _profileCache.value[uid]?.fullName?.takeIf { it.isNotBlank() } ?: "Member"
+    }
+
+    private suspend fun handleIncomingNotifications(list: List<Conversation>) {
+        if (!initialConvLoaded) {
+            initialConvLoaded = true
+            list.forEach { conv ->
+                val stamp = conv.lastMessageAt?.toDate()?.time ?: 0L
+                lastNotifiedStamp[conv.id] = stamp
+            }
+            return
+        }
+        val priv = myPrivateState.value
+        if (priv?.notifyMessages == false) return
+        val blocked = priv?.blockedUids?.toSet().orEmpty()
+
+        for (conv in list) {
+            val stamp = conv.lastMessageAt?.toDate()?.time ?: 0L
+            val prev = lastNotifiedStamp[conv.id] ?: 0L
+            if (stamp <= prev) continue
+            lastNotifiedStamp[conv.id] = stamp
+
+            val partnerUid = conv.partnerUid(myUid)
+            if (conv.lastSenderUid == myUid ||
+                conv.unreadCountFor(myUid) <= 0L ||
+                partnerUid == _activePartnerUid.value ||
+                blocked.contains(partnerUid)
+            ) {
+                continue
+            }
+            val senderName = _profileCache.value[partnerUid]?.fullName
+                ?: repository.getPublicProfileOnce(partnerUid)?.fullName
+                ?: "Berry Chat"
+            ChatNotificationHelper.showMessageNotification(
+                context = appContext,
+                conversationId = conv.id,
+                senderName = senderName,
+                preview = conv.lastMessageText.ifBlank { "New message" },
+            )
+        }
+    }
+
+    class Factory(
+        private val uid: String,
+        private val appContext: Context,
+        private val repository: BerryRepository,
+        private val localPrefs: LocalPrefsRepository,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return BerryViewModel(uid, appContext, repository, localPrefs) as T
+        }
+    }
+}

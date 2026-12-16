@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public chat profile visible to authenticated Berry Chat users for messaging and search.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "fullName": { "type": "string", "description": "User display name (1-60 chars)." },
+        "fullNameLower": { "type": "string", "description": "Lowercase display name for search indexing." },
+        "username": { "type": "string", "description": "Unique lowercase username handle (3-24 chars)." },
+        "bio": { "type": "string", "description": "Short profile bio (0-160 chars)." },
+        "photoData": { "type": "string", "description": "Optional compact Base64 JPEG thumbnail or HTTPS URL (max 120000 chars)." },
+        "online": { "type": "boolean", "description": "Whether the user is currently active in the app." },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity." },
+        "showOnlineStatus": { "type": "boolean", "description": "Privacy toggle controlling visible online status." },
+        "discoverable": { "type": "boolean", "description": "Privacy toggle controlling appearance in user search." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last profile update." }
+      },
+      "required": ["uid", "fullName", "fullNameLower", "username", "bio", "online", "lastSeen", "showOnlineStatus", "discoverable", "createdAt", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Owner-only private account document isolating PII (email, phone) and user settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "email": { "type": "string", "description": "Verified Google account email (owner-only)." },
+        "phone": { "type": "string", "description": "Optional phone number (owner-only)." },
+        "notifyMessages": { "type": "boolean", "description": "Enable local chat notifications for incoming messages." },
+        "readReceipts": { "type": "boolean", "description": "Send seen receipts when opening conversations." },
+        "darkMode": { "type": "boolean", "description": "Dark Navy theme preference." },
+        "rememberSession": { "type": "boolean", "description": "Allow silent Google auto sign-in on startup." },
+        "blockedUids": { "type": "array", "description": "Bounded list (max 100) of blocked user UIDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["uid", "email", "notifyMessages", "readReceipts", "darkMode", "rememberSession", "blockedUids", "createdAt", "updatedAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique lowercase username reservation mapped to an owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private one-to-one conversation thread between exactly two authenticated users.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Exactly two participant UIDs sorted lexicographically." },
+        "lastMessageText": { "type": "string", "description": "Preview text of the latest message (0-400 chars)." },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "FILE", "DELETED"], "description": "Type of latest message." },
+        "lastSenderUid": { "type": "string", "description": "UID of the sender of the latest message." },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest message." },
+        "unreadBy": { "type": "object", "description": "Map of participant UID to integer unread count." },
+        "typingBy": { "type": "object", "description": "Map of participant UID to boolean typing indicator." },
+        "blockedBy": { "type": "object", "description": "Optional map of participant UID to boolean thread block flag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["memberUids", "lastMessageText", "lastMessageType", "lastSenderUid", "lastMessageAt", "unreadBy", "typingBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Real-time private message inside a one-to-one conversation with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "description": "Parent conversation document ID." },
+        "memberUids": { "type": "array", "description": "Denormalized pair of participant UIDs for flat rule evaluation." },
+        "senderUid": { "type": "string", "description": "Authenticated author UID." },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "FILE"], "description": "Message payload type." },
+        "text": { "type": "string", "description": "Message text content or caption (0-2000 chars)." },
+        "mediaData": { "type": "string", "description": "Optional compact Base64 payload for image, voice, or small file (max 380000 chars)." },
+        "mediaMime": { "type": "string", "description": "Optional MIME type of attached media." },
+        "fileName": { "type": "string", "description": "Optional filename for shared file." },
+        "fileSizeBytes": { "type": "integer", "description": "Optional decoded byte length of attachment (0-500000)." },
+        "voiceDurationSec": { "type": "integer", "description": "Optional duration in seconds for voice notes (0-60)." },
+        "replyToId": { "type": "string", "description": "Optional referenced message ID." },
+        "replyToText": { "type": "string", "description": "Optional snippet of replied message." },
+        "replyToSender": { "type": "string", "description": "Optional display name of replied message sender." },
+        "forwarded": { "type": "boolean", "description": "True if message was forwarded." },
+        "edited": { "type": "boolean", "description": "True if sender edited the text." },
+        "deleted": { "type": "boolean", "description": "True if sender unsent the message." },
+        "reactions": { "type": "object", "description": "Map of UID to reaction emoji (max 4 entries)." },
+        "deliveredTo": { "type": "array", "description": "UIDs that have received the message (max 2)." },
+        "seenBy": { "type": "array", "description": "UIDs that have seen the message (max 2)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["conversationId", "memberUids", "senderUid", "messageType", "text", "forwarded", "edited", "deleted", "reactions", "deliveredTo", "seenBy", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Publicly readable (to signed-in users), admin-only editable app configuration storing social links, announcement banner, and optional hosted APK download URL.",
+      "type": "object",
+      "properties": {
+        "facebookUrl": { "type": "string", "description": "HTTPS Facebook profile link or empty string (max 300 chars)." },
+        "instagramUrl": { "type": "string", "description": "HTTPS Instagram profile link or empty string (max 300 chars)." },
+        "tiktokUrl": { "type": "string", "description": "HTTPS TikTok profile link or empty string (max 300 chars)." },
+        "youtubeUrl": { "type": "string", "description": "HTTPS YouTube channel link or empty string (max 300 chars)." },
+        "telegramUrl": { "type": "string", "description": "HTTPS Telegram link or empty string (max 300 chars)." },
+        "whatsappNumber": { "type": "string", "description": "WhatsApp phone number or empty string (max 24 chars)." },
+        "messengerUrl": { "type": "string", "description": "HTTPS Messenger link or empty string (max 300 chars)." },
+        "apkDownloadUrl": { "type": "string", "description": "Optional externally hosted HTTPS APK download URL (max 300 chars)." },
+        "announcement": { "type": "string", "description": "Optional announcement banner text shown on Chat List (max 240 chars)." },
+        "updatedBy": { "type": "string", "description": "UID of the verified admin who last saved config." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["facebookUrl", "instagramUrl", "tiktokUrl", "youtubeUrl", "telegramUrl", "whatsappNumber", "messengerUrl", "apkDownloadUrl", "announcement", "updatedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII user profiles for chat cards and discoverable search."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "Owner-only private user PII and account settings."
+    },
+    "/usernames/{handle}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique username handle reservations."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 conversation threads."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Private messages scoped to a 1-to-1 conversation."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Singleton public app config document (id: public) writable only by the verified admin."
+    }
+  }
+}

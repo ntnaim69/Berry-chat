@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Berry Chat</string>
+    <string name="berry_tagline">Fast. Private. Real-Time Messaging.</string>
+    <string name="offline_banner">No internet connection. Waiting to reconnect…</string>
+    <string name="continue_with_google">Continue with Google</string>
+    <string name="create_account">Create New Account</string>
+    <string name="cd_app_logo">Berry Chat logo</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_avatar">User profile picture</string>
+    <string name="cd_search">Search people and chats</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="cd_more_options">Open user action menu</string>
+    <string name="cd_send">Send message</string>
+    <string name="cd_attach_image">Share image</string>
+    <string name="cd_attach_file">Share file</string>
+    <string name="cd_record_voice">Record voice message</string>
+    <string name="cd_stop_voice">Stop recording</string>
+    <string name="cd_cancel">Cancel</string>
+    <string name="cd_emoji">Toggle emoji picker</string>
+    <string name="cd_copy">Copy username</string>
+    <string name="cd_edit_photo">Change profile picture</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_play_audio">Play or pause voice message</string>
+    <string name="cd_download_file">Save shared file</string>
+</resources>
