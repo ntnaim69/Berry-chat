@@ -18,6 +18,54 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Restore and verify Firebase config
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          has_valid_gs() {
+            [ -s app/google-services.json ] && \
+            jq -e '
+              (.project_info.project_id // "") != "remixed-project-id" and
+              any(.client[]?; .client_info.android_client_info.package_name == "com.aistudio.nexuspanel.kxqvzt" and any(.oauth_client[]?; .client_type == 3))
+            ' app/google-services.json >/dev/null 2>&1
+          }
+
+          if has_valid_gs; then
+            echo "Using valid app/google-services.json from repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON_SECRET" ]; then
+            TRIMMED="${GOOGLE_SERVICES_JSON_SECRET#$'\xEF\xBB\xBF'}"
+            TRIMMED="${TRIMMED#"${TRIMMED%%[![:space:]]*}"}"
+            if [[ "$TRIMMED" == \{* ]]; then
+              printf '%s\n' "$TRIMMED" > app/google-services.json
+            else
+              printf '%s' "$TRIMMED" | tr -d '\r\n' | base64 -d > app/google-services.json || true
+            fi
+            if has_valid_gs; then
+              echo "Restored app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON."
+            else
+              rm -f app/google-services.json
+              echo "::error::GitHub Secret GOOGLE_SERVICES_JSON is invalid, wrong package, or missing the Web OAuth client (client_type: 3)."
+              exit 1
+            fi
+          else
+            {
+              echo "### Missing \`app/google-services.json\`"
+              echo "Your repository does not contain the full \`app/google-services.json\` file, so \`default_web_client_id\` cannot be generated."
+              echo ""
+              echo "Fix (choose one):"
+              echo "1. Add a GitHub Actions secret named \`GOOGLE_SERVICES_JSON\` containing the contents of \`app/google-services.json\` (download from Firebase Console -> Project settings -> Your apps -> \`com.aistudio.nexuspanel.kxqvzt\`)."
+              echo "2. If this repository is **private**, upload \`google-services.json\` directly into the \`app/\` folder."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing or incomplete app/google-services.json. Add GitHub Secret GOOGLE_SERVICES_JSON or upload it into app/ (private repo)."
+            exit 1
+          fi
+
+          if [ ! -s app/src/main/res/values/firebase_applet_config.xml ]; then
+            echo "::error::Missing app/src/main/res/values/firebase_applet_config.xml."
+            exit 1
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
