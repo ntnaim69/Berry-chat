@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.GoogleAuthHelper
 import com.example.model.AppConfig
 import com.example.ui.components.AuthWaveBackground
 import com.example.ui.components.BerryLogoMark
@@ -86,6 +88,7 @@ fun LoginScreen(
     val context = LocalContext.current
     var showSocialSheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
+    var showShaSheet by remember { mutableStateOf(false) }
     var linkError by remember { mutableStateOf<String?>(null) }
     var shaCopiedNote by remember { mutableStateOf(false) }
 
@@ -359,6 +362,20 @@ fun LoginScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Download", color = BerryBlue, maxLines = 1)
                     }
+                    VerticalDivider(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .height(18.dp),
+                        color = LightBorder,
+                    )
+                    TextButton(
+                        onClick = { showShaSheet = true },
+                        modifier = Modifier.testTag("login_sha_help_button"),
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = BerryBlue, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("SHA-1", color = BerryBlue, maxLines = 1)
+                    }
                 }
 
                 if (!linkError.isNullOrBlank()) {
@@ -436,6 +453,48 @@ fun LoginScreen(
                     Text("Got it")
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showShaSheet) {
+        val currentSha1 = remember { GoogleAuthHelper.getSigningSha1(context) ?: "Unavailable" }
+        var sheetCopied by remember { mutableStateOf(false) }
+        ModalBottomSheet(
+            onDismissRequest = { showShaSheet = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            modifier = Modifier.testTag("login_sha_help_sheet"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Google Sign-In SHA-1",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = InkNavy,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "If Google Sign-In closes after picking an account, copy this APK's SHA-1 and add it in Firebase Console → Project settings → Your apps → Add fingerprint.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkSlate,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Sha1DiagnosticBanner(
+                    sha1 = currentSha1,
+                    onCopied = { sheetCopied = true },
+                )
+                if (sheetCopied) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("SHA-1 copied!", style = MaterialTheme.typography.labelMedium, color = BerryBlue)
+                }
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

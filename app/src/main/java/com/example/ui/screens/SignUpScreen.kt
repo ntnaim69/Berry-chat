@@ -264,24 +264,25 @@ fun SignUpScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        BerryAvatar(
-                            photoData = photoData,
-                            displayName = fullName.ifBlank { "Berry" },
-                            size = 90.dp,
-                            borderColor = Color.White,
-                        )
-                        if (photoData.isNullOrBlank()) {
+                        if (!photoData.isNullOrBlank()) {
+                            BerryAvatar(
+                                photoData = photoData,
+                                displayName = fullName.ifBlank { "Berry" },
+                                size = 90.dp,
+                                borderColor = Color.White,
+                            )
+                        } else {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.35f)),
+                                    .background(BerryBlue),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CameraAlt,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(30.dp),
                                 )
                             }
                         }

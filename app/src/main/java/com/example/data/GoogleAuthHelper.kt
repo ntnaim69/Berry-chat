@@ -129,14 +129,36 @@ object GoogleAuthHelper {
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google sign-in cancelled by user", e)
-            GoogleSignInOutcome.Cancelled
-        } catch (e: NoCredentialException) {
-            Log.w(TAG, "No Google accounts available on device", e)
+            val raw = listOfNotNull(e.errorMessage?.toString(), e.message)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" | ")
+            Log.w(TAG, "Google sign-in cancelled/closed: $raw", e)
+            val configLike = looksLikeShaOrConfigError(raw)
+            val msg = if (configLike) {
+                "Google Sign-In was rejected because this APK's SHA-1 is not registered in Firebase Console. Tap Copy SHA-1 below and add it under Project settings → Your apps → Add fingerprint.\n($raw)"
+            } else {
+                val suffix = if (raw.isNotBlank()) " ($raw)" else ""
+                "Sign-in closed before finishing$suffix. If you tapped an account and it returned here, copy this APK's SHA-1 below and add it to Firebase Console → Add fingerprint, wait 1 minute, and retry."
+            }
             GoogleSignInOutcome.Failure(
-                message = "No Google (Gmail) account found on this phone. Add a Gmail account in device Settings and try again.",
+                message = msg,
                 signingSha1 = getSigningSha1(context),
-                isConfigIssue = false,
+                isConfigIssue = true,
+            )
+        } catch (e: NoCredentialException) {
+            val raw = e.errorMessage?.toString()?.trim().orEmpty()
+            Log.w(TAG, "No Google accounts / credentials available: $raw", e)
+            val configLike = looksLikeShaOrConfigError(raw)
+            GoogleSignInOutcome.Failure(
+                message = if (configLike) {
+                    "Google Sign-In needs this APK's SHA-1 registered in Firebase Console. Copy the SHA-1 below and add it under Project settings → Your apps → Add fingerprint.\n($raw)"
+                } else {
+                    "No Google (Gmail) credential returned${if (raw.isNotBlank()) " ($raw)" else ""}. Make sure a Gmail account is added on this phone and this APK's SHA-1 is added in Firebase Console."
+                },
+                signingSha1 = getSigningSha1(context),
+                isConfigIssue = configLike,
             )
         } catch (e: GetCredentialException) {
             Log.e(TAG, "Google sign-in credential error", e)
@@ -169,7 +191,8 @@ object GoogleAuthHelper {
                 .build()
             credentialManager.getCredential(activity, primaryRequest).credential
         } catch (e: NoCredentialException) {
-            // Sequential single-option fallback for devices where the bottom sheet returns no credential first
+            val raw = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            if (looksLikeShaOrConfigError(raw)) throw e
             val idOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
                 .setServerClientId(clientId)
@@ -209,16 +232,22 @@ object GoogleAuthHelper {
     private fun looksLikeShaOrConfigError(raw: String): Boolean {
         val lower = raw.lowercase()
         return lower.contains("28444") ||
+            lower.contains("28442") ||
+            lower.contains("28436") ||
+            lower.contains("12500") ||
+            lower.contains("12501") ||
             lower.contains("developer console") ||
             lower.contains("developer_error") ||
             lower.contains("reauth failed") ||
             lower.contains("cannot find a matching credential") ||
             lower.contains("caller is not authorized") ||
+            lower.contains("not whitelisted") ||
             lower.contains("sha-1") ||
             lower.contains("sha1") ||
             lower.contains("misconfigured") ||
             lower.contains("[10]") ||
             lower.contains("[16]") ||
+            lower.contains("16:") ||
             lower.contains("status code: 10")
     }
 

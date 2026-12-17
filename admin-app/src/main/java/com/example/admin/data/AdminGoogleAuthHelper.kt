@@ -100,13 +100,29 @@ object AdminGoogleAuthHelper {
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Admin Google sign-in cancelled", e)
-            AdminSignInOutcome.Cancelled
-        } catch (e: NoCredentialException) {
+            val raw = listOfNotNull(e.errorMessage?.toString(), e.message)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" | ")
+            Log.w(TAG, "Admin Google sign-in cancelled/closed: $raw", e)
+            val suffix = if (raw.isNotBlank()) " ($raw)" else ""
             AdminSignInOutcome.Failure(
-                message = "No Gmail account found on this device. Add your admin Gmail account in phone Settings and retry.",
+                message = "Sign-in closed before finishing$suffix. If you tapped an account and it returned here, copy this APK's SHA-1 below and add it in Firebase Console → Berry Admin → Add fingerprint.",
                 signingSha1 = getSigningSha1(context),
-                isConfigIssue = false,
+                isConfigIssue = true,
+            )
+        } catch (e: NoCredentialException) {
+            val raw = e.errorMessage?.toString()?.trim().orEmpty()
+            val configLike = looksLikeShaOrConfigError(raw)
+            AdminSignInOutcome.Failure(
+                message = if (configLike) {
+                    "Register Berry Admin's SHA-1 below in Firebase Console → Add fingerprint, wait 1 minute, and retry.\n($raw)"
+                } else {
+                    "No Gmail credential returned${if (raw.isNotBlank()) " ($raw)" else ""}. Add your admin Gmail account in phone Settings and verify SHA-1 below in Firebase Console."
+                },
+                signingSha1 = getSigningSha1(context),
+                isConfigIssue = configLike,
             )
         } catch (e: GetCredentialException) {
             Log.e(TAG, "Admin Google sign-in credential error", e)
@@ -139,6 +155,8 @@ object AdminGoogleAuthHelper {
                 .build()
             credentialManager.getCredential(activity, primaryRequest).credential
         } catch (e: NoCredentialException) {
+            val raw = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            if (looksLikeShaOrConfigError(raw)) throw e
             val idOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
                 .setServerClientId(clientId)
@@ -178,16 +196,22 @@ object AdminGoogleAuthHelper {
     private fun looksLikeShaOrConfigError(raw: String): Boolean {
         val lower = raw.lowercase()
         return lower.contains("28444") ||
+            lower.contains("28442") ||
+            lower.contains("28436") ||
+            lower.contains("12500") ||
+            lower.contains("12501") ||
             lower.contains("developer console") ||
             lower.contains("developer_error") ||
             lower.contains("reauth failed") ||
             lower.contains("cannot find a matching credential") ||
             lower.contains("caller is not authorized") ||
+            lower.contains("not whitelisted") ||
             lower.contains("sha-1") ||
             lower.contains("sha1") ||
             lower.contains("misconfigured") ||
             lower.contains("[10]") ||
             lower.contains("[16]") ||
+            lower.contains("16:") ||
             lower.contains("status code: 10")
     }
 
