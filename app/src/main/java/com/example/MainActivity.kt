@@ -27,25 +27,30 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
             val localPrefs = remember { LocalPrefsRepository(applicationContext) }
             val prefs by localPrefs.prefs.collectAsStateWithLifecycle(initialValue = LocalPrefs())
+            var darkStatusBar by remember { mutableStateOf(true) }
+            var darkNavBar by remember { mutableStateOf(true) }
 
-            LaunchedEffect(prefs.darkMode) {
-                if (prefs.darkMode) {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-                    )
+            LaunchedEffect(darkStatusBar, darkNavBar) {
+                val statusStyle = if (darkStatusBar) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
                 } else {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { false },
-                        navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { false },
-                    )
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 }
+                val navStyle = if (darkNavBar) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = statusStyle,
+                    navigationBarStyle = navStyle,
+                )
             }
 
             MyApplicationTheme(darkTheme = prefs.darkMode) {
@@ -54,6 +59,10 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     openAdminFromLink = openAdminFromLink,
                     onAdminLinkConsumed = { openAdminFromLink = false },
+                    onSystemBarsChanged = { statusDark, navDark ->
+                        darkStatusBar = statusDark
+                        darkNavBar = navDark
+                    },
                 )
             }
         }

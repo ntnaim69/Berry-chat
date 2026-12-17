@@ -1,0 +1,156 @@
+name: Build Berry Admin APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "admin-app/**"
+      - ".github/workflows/build-admin-apk.yml"
+      - "settings.gradle.kts"
+      - "gradle/libs.versions.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-admin-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore Firebase config for Berry Admin
+        shell: bash
+        env:
+          ADMIN_GS_SECRET: ${{ secrets.ADMIN_GOOGLE_SERVICES_JSON }}
+          MAIN_GS_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          ADMIN_PKG="com.aistudio.nexuspanel.admin.kxqvzt"
+          has_admin_gs() {
+            local file="$1"
+            [ -s "$file" ] && jq -e --arg pkg "$ADMIN_PKG" '
+              (.project_info.project_id // "") != "remixed-project-id" and
+              any(.client[]?; .client_info.android_client_info.package_name == $pkg and any(.oauth_client[]?; .client_type == 3))
+            ' "$file" >/dev/null 2>&1
+          }
+
+          decode_secret_to() {
+            local secret="$1"
+            local out="$2"
+            local trimmed="${secret#$'\xEF\xBB\xBF'}"
+            trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+            if [[ "$trimmed" == \{* ]]; then
+              printf '%s\n' "$trimmed" > "$out"
+            else
+              printf '%s' "$trimmed" | tr -d '\r\n' | base64 -d > "$out" 2>/dev/null || true
+            fi
+          }
+
+          if has_admin_gs admin-app/google-services.json; then
+            echo "Using valid admin-app/google-services.json from repository."
+          elif [ -n "$ADMIN_GS_SECRET" ]; then
+            decode_secret_to "$ADMIN_GS_SECRET" admin-app/google-services.json
+            if has_admin_gs admin-app/google-services.json; then
+              echo "Restored admin-app/google-services.json from GitHub Secret ADMIN_GOOGLE_SERVICES_JSON."
+            else
+              rm -f admin-app/google-services.json
+              echo "::warning::ADMIN_GOOGLE_SERVICES_JSON is invalid or does not include $ADMIN_PKG with a Web OAuth client (client_type: 3)."
+            fi
+          fi
+
+          if ! has_admin_gs admin-app/google-services.json && [ -n "$MAIN_GS_SECRET" ]; then
+            decode_secret_to "$MAIN_GS_SECRET" /tmp/main-gs.json
+            if has_admin_gs /tmp/main-gs.json; then
+              mv /tmp/main-gs.json admin-app/google-services.json
+              echo "Restored admin-app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON."
+            else
+              rm -f /tmp/main-gs.json
+            fi
+          fi
+
+          if ! has_admin_gs admin-app/google-services.json && has_admin_gs app/google-services.json; then
+            cp app/google-services.json admin-app/google-services.json
+            echo "Copied admin Firebase config from app/google-services.json."
+          fi
+
+          if ! has_admin_gs admin-app/google-services.json; then
+            rm -f admin-app/google-services.json
+            {
+              echo "### One-Time Firebase Setup Needed for Berry Admin"
+              echo "The downloaded \`google-services.json\` does not contain \`$ADMIN_PKG\` yet."
+              echo ""
+              echo "1. Open **Firebase Console → Project settings → Your apps → Add app → Android**."
+              echo "2. Package name: \`$ADMIN_PKG\` (and add the **Signing SHA-1** printed below)."
+              echo "3. Download the updated \`google-services.json\` (it will include both Berry Chat and Berry Admin)."
+              echo "4. Update GitHub Secret \`GOOGLE_SERVICES_JSON\` (or add \`ADMIN_GOOGLE_SERVICES_JSON\`) and re-run this workflow."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Building BerryAdmin.apk without Firebase config until $ADMIN_PKG is registered in google-services.json."
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore or generate debug signing keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -f debug.keystore ]; then
+            echo "Using existing debug.keystore"
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          elif [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d '\r\n' | base64 -d > debug.keystore
+            echo "Restored debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64"
+          else
+            echo "Generating Android debug keystore for CI build..."
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storetype PKCS12 \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          SHA1=$(LC_ALL=C keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' || true)
+          if [ -n "$SHA1" ]; then
+            echo "**Berry Admin Package:** \`com.aistudio.nexuspanel.admin.kxqvzt\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "**Signing SHA-1:** \`$SHA1\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ -n "$SDK_DIR" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Build Berry Admin Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :admin-app:assembleDebug --no-daemon
+
+      - name: Copy APK with clean filename
+        run: |
+          cp admin-app/build/outputs/apk/debug/admin-app-debug.apk BerryAdmin.apk
+
+      - name: Upload Berry Admin APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BerryAdmin-APK
+          path: BerryAdmin.apk
+          retention-days: 90
+          if-no-files-found: error

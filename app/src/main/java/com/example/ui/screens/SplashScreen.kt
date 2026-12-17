@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +18,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,177 +33,188 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.components.BerryLogoBadge
-import com.example.ui.theme.BerryTheme
+import com.example.ui.components.BerryLogoMark
+import com.example.ui.components.BerryWordmark
+import com.example.ui.theme.BerryNeonBlue
+import com.example.ui.theme.BerryNeonCyan
+import com.example.ui.theme.ObsidianNavy
 
 @Composable
 fun SplashScreen(
     modifier: Modifier = Modifier,
 ) {
-    val berry = BerryTheme.colors
-    val infinite = rememberInfiniteTransition(label = "splashNeon")
-
-    val pulseScale by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.18f,
+    val infinite = rememberInfiniteTransition(label = "splash")
+    val pulse by infinite.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
+            animation = tween(1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
-        label = "pulseScale",
+        label = "pulse",
     )
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0.14f,
+    val spin by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseAlpha",
-    )
-    val shimmerX by infinite.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
+            animation = tween(1100, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "shimmerX",
+        label = "spin",
+    )
+    val floatY by infinite.animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "floatY",
     )
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .testTag("splash_screen")
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(berry.heroStart, berry.heroStart, berry.heroEnd.copy(alpha = 0.55f)),
-                ),
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(ObsidianNavy),
     ) {
-        // Ambient radial neon glow
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height * 0.43f)
-            val maxRadius = size.minDimension * 0.62f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        berry.neonGlow.copy(alpha = 0.32f),
-                        berry.neonCyan.copy(alpha = 0.10f),
-                        Color.Transparent,
-                    ),
-                    center = center,
-                    radius = maxRadius * pulseScale,
-                ),
-                radius = maxRadius * pulseScale,
-                center = center,
-            )
-            drawCircle(
-                color = berry.neonCyan.copy(alpha = pulseAlpha * 0.7f),
-                radius = size.minDimension * 0.28f * pulseScale,
-                center = center,
-                style = Stroke(width = 2.dp.toPx()),
-            )
-            drawCircle(
-                color = berry.neonGlow.copy(alpha = pulseAlpha * 0.45f),
-                radius = size.minDimension * 0.39f * pulseScale,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx()),
-            )
-        }
+        // Moonlit silhouette artwork matching the reference mockup
+        Image(
+            painter = painterResource(id = R.drawable.img_splash_moon_1797486022480),
+            contentDescription = stringResource(R.string.cd_splash_art),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
 
+        // Subtle atmospheric scrim for logo legibility in upper half and footer
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to ObsidianNavy.copy(alpha = 0.85f),
+                        0.42f to Color(0xFF041438).copy(alpha = 0.55f),
+                        0.68f to Color.Transparent,
+                        0.88f to ObsidianNavy.copy(alpha = 0.72f),
+                        1.0f to ObsidianNavy.copy(alpha = 0.96f),
+                    ),
+                ),
+        )
+
+        // Upper-center brand emblem + Berry Chat wordmark + tagline
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 32.dp),
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 86.dp, start = 24.dp, end = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BerryLogoBadge(
-                size = 112.dp,
-                glow = true,
-                modifier = Modifier.scale(0.98f + (pulseScale - 0.92f) * 0.15f),
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = BerryNeonBlue,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-22).dp, y = (-10 + floatY).dp)
+                        .rotate(-18f)
+                        .size(18.dp)
+                        .alpha(0.88f),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = BerryNeonCyan,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 18.dp, y = (-12 - floatY).dp)
+                        .rotate(16f)
+                        .size(16.dp)
+                        .alpha(0.82f),
+                )
+                BerryLogoMark(
+                    size = 152.dp,
+                    showCrown = true,
+                    glow = true,
+                    invertedOnDark = true,
+                    modifier = Modifier.scale(pulse),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            BerryWordmark(
+                fontSize = 38.sp,
+                darkSurface = true,
+                showHeart = true,
             )
-            Spacer(modifier = Modifier.height(28.dp))
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 36.sp,
-                    letterSpacing = (-0.8).sp,
-                ),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.berry_tagline),
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = Color.White.copy(alpha = 0.78f),
-                textAlign = TextAlign.Center,
-            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.berry_tagline),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.2.sp,
+                    ),
+                    color = Color.White.copy(alpha = 0.90f),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = BerryNeonBlue,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
 
-        // Bottom neon loading indicator
+        // Bottom glowing circular loading spinner + Loading... label
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 52.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(148.dp)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.14f)),
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val barW = size.width * 0.46f
-                    val startX = shimmerX * size.width - barW / 2f
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, berry.neonCyan, berry.neonGlow, Color.Transparent),
-                            startX = startX,
-                            endX = startX + barW,
-                        ),
-                    )
-                }
+            Canvas(modifier = Modifier.size(30.dp)) {
+                val stroke = 3.dp.toPx()
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.16f),
+                    style = Stroke(width = stroke),
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(listOf(Color.Transparent, BerryNeonCyan, BerryNeonBlue)),
+                    startAngle = spin,
+                    sweepAngle = 250f,
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(3) { i ->
-                    val dotAlpha by infinite.animateFloat(
-                        initialValue = 0.3f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(550, delayMillis = i * 160),
-                            repeatMode = RepeatMode.Reverse,
-                        ),
-                        label = "sdot$i",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .alpha(dotAlpha)
-                            .clip(CircleShape)
-                            .background(berry.neonCyan),
-                    )
-                }
-            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Loading...",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = Color.White.copy(alpha = 0.92f),
+            )
         }
     }
 }

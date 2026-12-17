@@ -3,8 +3,11 @@ package com.example.data
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -23,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -33,11 +37,38 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 sealed interface GoogleSignInOutcome {
     data class Success(val user: FirebaseUser) : GoogleSignInOutcome
     data object Cancelled : GoogleSignInOutcome
-    data class Failure(val message: String) : GoogleSignInOutcome
+    data class Failure(
+        val message: String,
+        val signingSha1: String? = null,
+        val isConfigIssue: Boolean = false,
+    ) : GoogleSignInOutcome
 }
 
 object GoogleAuthHelper {
     private const val TAG = "Auth"
+
+    fun getSigningSha1(context: Context): String? = runCatching {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return null
+            val sigs = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            sigs.firstOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        val bytes = certBytes ?: return null
+        val digest = MessageDigest.getInstance("SHA-1").digest(bytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
 
     suspend fun attemptAutoSignIn(context: Context): FirebaseUser? {
         val existing = Firebase.auth.currentUser
@@ -76,21 +107,23 @@ object GoogleAuthHelper {
     }
 
     suspend fun onGoogleSignInClicked(context: Context): GoogleSignInOutcome {
+        Firebase.auth.currentUser?.let { return GoogleSignInOutcome.Success(it) }
+
         val activity = context.findActivity()
-            ?: return GoogleSignInOutcome.Failure("Unable to open sign-in from this screen.")
+            ?: return GoogleSignInOutcome.Failure("Unable to open Google sign-in from this screen.")
         val clientId = context.getString(R.string.default_web_client_id).trim()
         if (clientId.isEmpty()) {
-            return GoogleSignInOutcome.Failure("Google Sign-In client ID is missing.")
+            return GoogleSignInOutcome.Failure(
+                message = "Google Sign-In configuration is missing in this build.",
+                signingSha1 = getSigningSha1(context),
+                isConfigIssue = true,
+            )
         }
 
+        val credentialManager = CredentialManager.create(activity)
         return try {
-            val credentialManager = CredentialManager.create(activity)
-            val option = GetSignInWithGoogleOption.Builder(clientId).build()
-            val request = GetCredentialRequest.Builder()
-                .addCredentialOption(option)
-                .build()
-            val response = credentialManager.getCredential(activity, request)
-            val user = exchangeGoogleCredential(response.credential)
+            val credential = requestGoogleCredential(credentialManager, activity, clientId)
+            val user = exchangeGoogleCredential(credential)
                 ?: return GoogleSignInOutcome.Failure("Could not verify Google account credentials.")
             GoogleSignInOutcome.Success(user)
         } catch (e: CancellationException) {
@@ -100,17 +133,96 @@ object GoogleAuthHelper {
             GoogleSignInOutcome.Cancelled
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google accounts available on device", e)
-            GoogleSignInOutcome.Failure("No Google account found. Add one in device settings and retry.")
+            GoogleSignInOutcome.Failure(
+                message = "No Google (Gmail) account found on this phone. Add a Gmail account in device Settings and try again.",
+                signingSha1 = getSigningSha1(context),
+                isConfigIssue = false,
+            )
         } catch (e: GetCredentialException) {
             Log.e(TAG, "Google sign-in credential error", e)
-            GoogleSignInOutcome.Failure(e.errorMessage?.toString() ?: "Google sign-in failed. Please try again.")
+            classifyCredentialError(context, e)
         } catch (e: Exception) {
             Log.e(TAG, "Firebase Google sign-in failed", e)
-            GoogleSignInOutcome.Failure(e.message ?: "Sign-in failed. Please try again.")
+            val raw = e.message.orEmpty()
+            val configLike = looksLikeShaOrConfigError(raw)
+            GoogleSignInOutcome.Failure(
+                message = if (configLike) {
+                    "This APK's signing fingerprint (SHA-1) is not yet registered in Firebase Console. Copy the SHA-1 below and add it under Project settings → Your apps → Add fingerprint."
+                } else {
+                    raw.ifBlank { "Sign-in failed. Please check your internet and try again." }
+                },
+                signingSha1 = if (configLike) getSigningSha1(context) else null,
+                isConfigIssue = configLike,
+            )
         }
     }
 
-    private suspend fun exchangeGoogleCredential(credential: androidx.credentials.Credential): FirebaseUser? {
+    private suspend fun requestGoogleCredential(
+        credentialManager: CredentialManager,
+        activity: Activity,
+        clientId: String,
+    ): Credential {
+        return try {
+            val buttonOption = GetSignInWithGoogleOption.Builder(clientId).build()
+            val primaryRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(buttonOption)
+                .build()
+            credentialManager.getCredential(activity, primaryRequest).credential
+        } catch (e: NoCredentialException) {
+            // Sequential single-option fallback for devices where the bottom sheet returns no credential first
+            val idOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(clientId)
+                .setAutoSelectEnabled(false)
+                .build()
+            val fallbackRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(idOption)
+                .build()
+            credentialManager.getCredential(activity, fallbackRequest).credential
+        }
+    }
+
+    private fun classifyCredentialError(
+        context: Context,
+        error: GetCredentialException,
+    ): GoogleSignInOutcome.Failure {
+        val combined = listOfNotNull(error.errorMessage?.toString(), error.message, error.type)
+            .joinToString(" | ")
+        val isConfig = looksLikeShaOrConfigError(combined)
+        val isNetwork = combined.contains("network", ignoreCase = true) ||
+            combined.contains("timeout", ignoreCase = true) ||
+            combined.contains("7:")
+
+        val message = when {
+            isConfig -> "Google Sign-In needs this APK's SHA-1 registered in Firebase Console. Tap Copy SHA-1 below, open Firebase Console → Project settings → Your apps → Add fingerprint, save, and retry."
+            isNetwork -> "Network error while contacting Google. Please check your internet connection and retry."
+            else -> error.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                ?: "Google sign-in failed. Make sure Google Play services is up to date and try again."
+        }
+        return GoogleSignInOutcome.Failure(
+            message = message,
+            signingSha1 = if (isConfig) getSigningSha1(context) else null,
+            isConfigIssue = isConfig,
+        )
+    }
+
+    private fun looksLikeShaOrConfigError(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return lower.contains("28444") ||
+            lower.contains("developer console") ||
+            lower.contains("developer_error") ||
+            lower.contains("reauth failed") ||
+            lower.contains("cannot find a matching credential") ||
+            lower.contains("caller is not authorized") ||
+            lower.contains("sha-1") ||
+            lower.contains("sha1") ||
+            lower.contains("misconfigured") ||
+            lower.contains("[10]") ||
+            lower.contains("[16]") ||
+            lower.contains("status code: 10")
+    }
+
+    private suspend fun exchangeGoogleCredential(credential: Credential): FirebaseUser? {
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {

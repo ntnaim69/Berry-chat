@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Berry Chat"
 
-include(":app")
+include(":app", ":admin-app")

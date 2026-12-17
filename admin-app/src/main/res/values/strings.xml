@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Berry Admin</string>
+    <string name="admin_tagline">Control Center • Private</string>
+    <string name="continue_with_gmail">Continue with Gmail</string>
+    <string name="cd_admin_logo">Berry Admin logo</string>
+    <string name="cd_refresh">Refresh data</string>
+    <string name="cd_copy">Copy to clipboard</string>
+    <string name="cd_open_link">Open external link</string>
+    <string name="cd_clear">Clear text</string>
+    <string name="cd_search">Search users</string>
+    <string name="cd_sign_out">Sign out</string>
+    <string name="cd_close">Close</string>
+</resources>

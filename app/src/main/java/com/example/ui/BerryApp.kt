@@ -85,6 +85,7 @@ fun BerryApp(
     prefs: LocalPrefs,
     openAdminFromLink: Boolean = false,
     onAdminLinkConsumed: () -> Unit = {},
+    onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -100,6 +101,7 @@ fun BerryApp(
     var authRoute by remember { mutableStateOf<AuthRoute>(AuthRoute.Login) }
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var authSha1 by remember { mutableStateOf<String?>(null) }
     var pendingDraft by remember { mutableStateOf<PendingSignUpDraft?>(null) }
     var openAdminAfterSignIn by remember { mutableStateOf(false) }
 
@@ -135,10 +137,22 @@ fun BerryApp(
         }
     }
 
+    LaunchedEffect(splashDone, currentUser?.uid, authRoute, prefs.darkMode) {
+        if (!splashDone) {
+            onSystemBarsChanged(true, true)
+        } else if (currentUser == null) {
+            when (authRoute) {
+                AuthRoute.Login, AuthRoute.SignUp -> onSystemBarsChanged(false, false)
+                AuthRoute.AdminGate -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
+            }
+        }
+    }
+
     fun launchGoogleSignIn(forAdmin: Boolean = false) {
         scope.launch {
             isSigningIn = true
             authError = null
+            authSha1 = null
             if (forAdmin) openAdminAfterSignIn = true
             when (val outcome = GoogleAuthHelper.onGoogleSignInClicked(context)) {
                 is GoogleSignInOutcome.Success -> {
@@ -150,6 +164,7 @@ fun BerryApp(
                 is GoogleSignInOutcome.Failure -> {
                     if (forAdmin) openAdminAfterSignIn = false
                     authError = outcome.message
+                    authSha1 = outcome.signingSha1
                 }
             }
             isSigningIn = false
@@ -171,6 +186,7 @@ fun BerryApp(
                         isSigningIn = isSigningIn,
                         rememberSession = prefs.rememberSession,
                         errorMessage = authError,
+                        signingSha1 = authSha1,
                         appConfig = publicConfig,
                         onRememberChanged = { enabled ->
                             scope.launch { localPrefs.setRememberSession(enabled) }
@@ -178,6 +194,7 @@ fun BerryApp(
                         onContinueWithGoogle = { launchGoogleSignIn() },
                         onNavigateToSignUp = {
                             authError = null
+                            authSha1 = null
                             authRoute = AuthRoute.SignUp
                         },
                     )
@@ -188,8 +205,10 @@ fun BerryApp(
                         verifiedEmail = null,
                         initialDraft = pendingDraft ?: PendingSignUpDraft(),
                         errorMessage = authError,
+                        signingSha1 = authSha1,
                         onBack = {
                             authError = null
+                            authSha1 = null
                             authRoute = AuthRoute.Login
                         },
                         onSubmit = { draft ->
@@ -204,6 +223,7 @@ fun BerryApp(
                         errorMessage = authError,
                         onBack = {
                             authError = null
+                            authSha1 = null
                             authRoute = AuthRoute.Login
                         },
                         onSignInOrSwitch = { launchGoogleSignIn(forAdmin = true) },
@@ -228,6 +248,7 @@ fun BerryApp(
                         onAdminLinkConsumed()
                     },
                     onConsumeDraft = { pendingDraft = null },
+                    onSystemBarsChanged = onSystemBarsChanged,
                 )
             }
         }
@@ -245,6 +266,7 @@ private fun BerrySignedInApp(
     openAdminRequested: Boolean,
     onConsumeAdminRequest: () -> Unit,
     onConsumeDraft: () -> Unit,
+    onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -279,6 +301,18 @@ private fun BerrySignedInApp(
         if (openAdminRequested) {
             route = BerryRoute.AdminPanel
             onConsumeAdminRequest()
+        }
+    }
+
+    LaunchedEffect(myProfileState, route, prefs.darkMode) {
+        val loadedProfile = (myProfileState as? LoadState.Success)?.data
+        val isOnboarding = myProfileState is LoadState.Success && loadedProfile == null && route != BerryRoute.AdminPanel
+        when {
+            isOnboarding -> onSystemBarsChanged(false, false)
+            myProfileState !is LoadState.Success -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
+            route is BerryRoute.ChatList -> onSystemBarsChanged(true, true)
+            route is BerryRoute.UserProfile -> onSystemBarsChanged(true, prefs.darkMode)
+            else -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
         }
     }
 
@@ -576,6 +610,11 @@ private fun BerrySignedInApp(
 
                                         is BerryRoute.UserProfile -> {
                                             val isSelf = screen.userUid == user.uid
+                                            val activeCount = remember(allChats, discoverablePeople, blockedSet) {
+                                                (allChats.mapNotNull { it.partner } + discoverablePeople)
+                                                    .distinctBy { it.uid }
+                                                    .count { it.online && it.showOnlineStatus && !blockedSet.contains(it.uid) }
+                                            }
                                             UserProfileScreen(
                                                 profile = if (isSelf) myProfile else profileCache[screen.userUid],
                                                 privateUser = if (isSelf) myPrivate else null,
@@ -583,6 +622,9 @@ private fun BerrySignedInApp(
                                                 isBlocked = blockedSet.contains(screen.userUid),
                                                 isBusy = isBusy,
                                                 startInEdit = screen.startInEdit,
+                                                chatCount = allChats.size,
+                                                activeCount = activeCount,
+                                                blockedCount = blockedSet.size,
                                                 onBack = { route = profileReturnRoute },
                                                 onOpenSettings = { route = BerryRoute.Settings },
                                                 onMessageUser = { openChat(screen.userUid) },
@@ -611,6 +653,7 @@ private fun BerrySignedInApp(
                                                 appConfig = appConfig,
                                                 isAdmin = isAdmin,
                                                 onBack = { route = BerryRoute.ChatList },
+                                                onOpenProfile = { openProfile(user.uid, startInEdit = false) },
                                                 onEditProfile = { openProfile(user.uid, startInEdit = true) },
                                                 onOpenAdminPanel = { route = BerryRoute.AdminPanel },
                                                 onToggleDarkMode = vm::setDarkMode,

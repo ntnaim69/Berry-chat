@@ -158,39 +158,17 @@ fun BerryAvatar(
 fun BerryLogoBadge(
     size: Dp = 72.dp,
     glow: Boolean = true,
+    showCrown: Boolean = false,
+    invertedOnDark: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val berryColors = BerryTheme.colors
-    val shape = RoundedCornerShape(size * 0.28f)
-    Box(
-        modifier = modifier
-            .size(size)
-            .then(
-                if (glow) {
-                    Modifier.shadow(
-                        elevation = 20.dp,
-                        shape = shape,
-                        ambientColor = berryColors.neonCyan,
-                        spotColor = berryColors.neonGlow,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clip(shape)
-            .border(
-                width = 1.5.dp,
-                brush = Brush.linearGradient(listOf(berryColors.neonCyan, berryColors.neonGlow)),
-                shape = shape,
-            ),
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_berry_logo_1797451442320),
-            contentDescription = stringResource(R.string.cd_app_logo),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
+    BerryLogoMark(
+        size = size,
+        showCrown = showCrown,
+        glow = glow,
+        invertedOnDark = invertedOnDark,
+        modifier = modifier,
+    )
 }
 
 @Composable

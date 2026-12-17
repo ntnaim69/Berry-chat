@@ -2,34 +2,35 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,13 +44,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.model.UserActionTarget
 import com.example.ui.components.BerryAvatar
 import com.example.ui.components.formatLastSeen
-import com.example.ui.theme.BerryTheme
+import com.example.ui.theme.BerryBlue
+import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.EmeraldOnline
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserActionMenuSheet(
     target: UserActionTarget,
@@ -61,126 +66,182 @@ fun UserActionMenuSheet(
     onToggleBlock: (Boolean) -> Unit,
     onDeleteConversation: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
-    val berry = BerryTheme.colors
     val clipboard = LocalClipboardManager.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val profile = target.profile
     val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
     val handle = profile?.username.orEmpty()
-    val statusText = if (profile != null) {
-        formatLastSeen(profile.online, profile.showOnlineStatus, profile.lastSeen)
-    } else {
-        "Member"
+    val isOnlineNow = profile?.online == true && profile.showOnlineStatus
+    val statusText = when {
+        isOnlineNow -> "Online"
+        profile != null -> formatLastSeen(false, profile.showOnlineStatus, profile.lastSeen)
+        else -> "Member"
     }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        modifier = Modifier.testTag("user_action_menu_sheet"),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .fillMaxSize()
+                .background(Color(0xFF040B1A).copy(alpha = 0.62f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            BerryAvatar(
-                photoData = profile?.photoData,
-                displayName = name,
-                size = 68.dp,
-                showOnline = profile?.online == true && profile.showOnlineStatus,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-            )
-            if (handle.isNotEmpty()) {
-                Text(
-                    text = "@$handle",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.primary,
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (profile?.online == true && profile.showOnlineStatus) berry.onlineDot else colors.onSurfaceVariant,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .testTag("user_action_menu_sheet"),
+            ) {
+                // Floating rounded menu card matching mockup
+                Surface(
+                    color = colors.surface,
+                    shape = RoundedCornerShape(24.dp),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                        // Header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BerryAvatar(
+                                photoData = profile?.photoData,
+                                displayName = name,
+                                size = 50.dp,
+                                showOnline = isOnlineNow,
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.onSurface,
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isOnlineNow) EmeraldOnline else colors.onSurfaceVariant),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = colors.outlineVariant)
-            Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.7f))
 
-            ActionMenuRow(
-                icon = Icons.Rounded.ChatBubble,
-                title = "Send Message",
-                subtitle = "Open private 1-to-1 conversation",
-                tint = colors.primary,
-                container = colors.primaryContainer.copy(alpha = 0.6f),
-                tag = "menu_action_message",
-                onClick = {
-                    onDismiss()
-                    onSendMessage()
-                },
-            )
-            ActionMenuRow(
-                icon = Icons.Rounded.Person,
-                title = "View Profile",
-                subtitle = "See bio, status, and account details",
-                tint = colors.primary,
-                container = colors.primaryContainer.copy(alpha = 0.6f),
-                tag = "menu_action_profile",
-                onClick = {
-                    onDismiss()
-                    onViewProfile()
-                },
-            )
-            if (handle.isNotEmpty()) {
-                ActionMenuRow(
-                    icon = Icons.Rounded.ContentCopy,
-                    title = "Copy @$handle",
-                    subtitle = "Copy username to clipboard",
-                    tint = colors.onSurface,
-                    container = colors.surfaceVariant,
-                    tag = "menu_action_copy",
-                    onClick = {
-                        clipboard.setText(AnnotatedString("@$handle"))
-                        onCopyUsername(handle)
-                        onDismiss()
-                    },
-                )
-            }
-            ActionMenuRow(
-                icon = if (isBlocked) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
-                title = if (isBlocked) "Unblock User" else "Block User",
-                subtitle = if (isBlocked) "Allow messaging again" else "Stop receiving messages from this user",
-                tint = if (isBlocked) berry.onlineDot else berry.warning,
-                container = if (isBlocked) berry.onlineDot.copy(alpha = 0.14f) else berry.warningContainer,
-                tag = "menu_action_block",
-                onClick = {
-                    onToggleBlock(!isBlocked)
-                    onDismiss()
-                },
-            )
-            if (target.hasConversation) {
-                ActionMenuRow(
-                    icon = Icons.Rounded.DeleteOutline,
-                    title = "Delete Conversation",
-                    subtitle = "Remove chat thread and your sent messages",
-                    tint = colors.error,
-                    container = colors.errorContainer,
-                    tag = "menu_action_delete_chat",
-                    onClick = { showDeleteConfirm = true },
-                )
+                        FloatingMenuRow(
+                            icon = Icons.Rounded.Person,
+                            title = "View Profile",
+                            tint = BerryBlue,
+                            tag = "menu_action_profile",
+                            onClick = {
+                                onDismiss()
+                                onViewProfile()
+                            },
+                        )
+                        FloatingMenuRow(
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            title = "Send Message",
+                            tint = BerryBlue,
+                            tag = "menu_action_message",
+                            onClick = {
+                                onDismiss()
+                                onSendMessage()
+                            },
+                        )
+                        if (handle.isNotEmpty()) {
+                            FloatingMenuRow(
+                                icon = Icons.Rounded.ContentCopy,
+                                title = "Copy @$handle",
+                                tint = BerryBlue,
+                                tag = "menu_action_copy",
+                                onClick = {
+                                    clipboard.setText(AnnotatedString("@$handle"))
+                                    onCopyUsername(handle)
+                                    onDismiss()
+                                },
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = colors.outlineVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+
+                        FloatingMenuRow(
+                            icon = if (isBlocked) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
+                            title = if (isBlocked) "Unblock User" else "Block User",
+                            tint = if (isBlocked) EmeraldOnline else CrimsonError,
+                            tag = "menu_action_block",
+                            onClick = {
+                                onToggleBlock(!isBlocked)
+                                onDismiss()
+                            },
+                        )
+                        if (target.hasConversation) {
+                            FloatingMenuRow(
+                                icon = Icons.Rounded.Delete,
+                                title = "Delete Chat",
+                                tint = CrimsonError,
+                                tag = "menu_action_delete_chat",
+                                onClick = { showDeleteConfirm = true },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Separate floating Cancel pill button matching mockup
+                Surface(
+                    color = colors.surface,
+                    shape = RoundedCornerShape(50),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onDismiss)
+                        .testTag("menu_action_cancel"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.onSurface,
+                        )
+                    }
+                }
             }
         }
     }
@@ -188,7 +249,7 @@ fun UserActionMenuSheet(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete conversation?") },
+            title = { Text("Delete chat?") },
             text = { Text("This removes the chat thread with $name and deletes the messages you sent.") },
             confirmButton = {
                 TextButton(
@@ -211,12 +272,10 @@ fun UserActionMenuSheet(
 }
 
 @Composable
-private fun ActionMenuRow(
+private fun FloatingMenuRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     tint: Color,
-    container: Color,
     tag: String,
     onClick: () -> Unit,
 ) {
@@ -225,23 +284,16 @@ private fun ActionMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 22.dp, vertical = 15.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(container),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        }
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = colors.onSurface,
+        )
     }
 }

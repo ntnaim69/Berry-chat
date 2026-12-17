@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,21 +24,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PersonAddAlt1
+import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -50,22 +46,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
 import com.example.model.AppConfig
-import com.example.ui.components.BerryLogoBadge
+import com.example.ui.components.AuthWaveBackground
+import com.example.ui.components.BerryLogoMark
+import com.example.ui.components.BerryPrimaryGradientButton
+import com.example.ui.components.BerryWordmark
+import com.example.ui.components.GoogleGLogo
 import com.example.ui.components.OfflineBanner
+import com.example.ui.components.Sha1DiagnosticBanner
 import com.example.ui.components.SocialLinksSheet
 import com.example.ui.components.openSafeHttpsUrl
-import com.example.ui.theme.BerryTheme
+import com.example.ui.theme.BerryBlue
+import com.example.ui.theme.InkNavy
+import com.example.ui.theme.InkSlate
+import com.example.ui.theme.LightBorder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,283 +76,255 @@ fun LoginScreen(
     isSigningIn: Boolean,
     rememberSession: Boolean,
     errorMessage: String?,
+    signingSha1: String? = null,
     appConfig: AppConfig = AppConfig.Default,
     onRememberChanged: (Boolean) -> Unit,
     onContinueWithGoogle: () -> Unit,
     onNavigateToSignUp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val berry = BerryTheme.colors
-    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var showSocialSheet by remember { mutableStateOf(false) }
+    var showDownloadSheet by remember { mutableStateOf(false) }
+    var linkError by remember { mutableStateOf<String?>(null) }
+    var shaCopiedNote by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .testTag("login_screen")
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(berry.heroStart, berry.heroEnd),
-                ),
-            )
-            .statusBarsPadding(),
+            .testTag("login_screen"),
     ) {
-        OfflineBanner(visible = !isOnline)
+        AuthWaveBackground()
 
-        // Hero Banner
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.42f, fill = true),
-            contentAlignment = Alignment.Center,
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    color = berry.neonCyan.copy(alpha = 0.14f),
-                    radius = size.minDimension * 0.55f,
-                    center = Offset(size.width * 0.85f, size.height * 0.15f),
-                )
-                drawCircle(
-                    color = berry.neonGlow.copy(alpha = 0.18f),
-                    radius = size.minDimension * 0.45f,
-                    center = Offset(size.width * 0.12f, size.height * 0.85f),
-                )
-            }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            ) {
-                BerryLogoBadge(size = 86.dp, glow = true)
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = Color.White,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.berry_tagline),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.82f),
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
+            OfflineBanner(visible = !isOnline)
 
-        // Auth Card
-        Surface(
-            color = colors.surface,
-            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            tonalElevation = 2.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.58f, fill = true),
-        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 28.dp)
-                    .widthIn(max = 520.dp),
+                    .padding(horizontal = 28.dp, vertical = 20.dp)
+                    .widthIn(max = 460.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Text(
-                    text = "Welcome back",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.onSurface,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Sign in to access your private conversations, profile, and real-time messages.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
                 Spacer(modifier = Modifier.height(24.dp))
 
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        color = colors.errorContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
+                BerryLogoMark(size = 104.dp, glow = true)
 
-                // Primary Google Sign-In CTA
-                Button(
-                    onClick = onContinueWithGoogle,
-                    enabled = !isSigningIn && isOnline,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
+                Spacer(modifier = Modifier.height(10.dp))
+
+                BerryWordmark(fontSize = 36.sp, darkSurface = false)
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "Welcome Back! 👋",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = InkNavy,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                // Verified Gmail account selector pill (matches mockup's rounded field aesthetic without dead-end inputs)
+                Surface(
+                    color = Color.White,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, LightBorder),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("login_google_button"),
-                ) {
-                    if (isSigningIn) {
-                        CircularProgressIndicator(
-                            color = colors.onPrimary,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("Signing in…", style = MaterialTheme.typography.labelLarge)
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "G",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = colors.primary,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.continue_with_google),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Remember Me Toggle
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(enabled = !isSigningIn && isOnline, onClick = onContinueWithGoogle)
+                        .testTag("login_gmail_pill"),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Remember me",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.onSurface,
-                                )
-                                Text(
-                                    text = "Stay signed in automatically",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = rememberSession,
-                            onCheckedChange = onRememberChanged,
-                            colors = SwitchDefaults.colors(checkedTrackColor = colors.primary),
-                            modifier = Modifier.testTag("remember_me_switch"),
+                        Icon(
+                            imageVector = Icons.Rounded.MailOutline,
+                            contentDescription = null,
+                            tint = InkNavy,
+                            modifier = Modifier.size(22.dp),
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = colors.outlineVariant)
-                    Text(
-                        text = "NEW TO BERRY CHAT?",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = colors.outlineVariant)
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                OutlinedButton(
-                    onClick = onNavigateToSignUp,
-                    enabled = !isSigningIn,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.5.dp, colors.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("create_account_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PersonAddAlt1,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.create_account),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                // Honest Security Note
-                Surface(
-                    color = colors.primaryContainer.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Continue with Gmail Account",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = InkNavy,
+                            )
+                            Text(
+                                text = "Instant, verified Google Sign-In",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkSlate,
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Protected with verified Google Sign-In. Passwords and account recovery are managed safely inside your Google Account — Berry Chat never stores passwords.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
+                            tint = BerryBlue,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                val context = LocalContext.current
-                var showSocialSheet by remember { mutableStateOf(false) }
-                var showDownloadSheet by remember { mutableStateOf(false) }
-                var linkError by remember { mutableStateOf<String?>(null) }
+                // Remember Me Checkbox row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onRememberChanged(!rememberSession) }
+                            .padding(end = 8.dp),
+                    ) {
+                        Checkbox(
+                            checked = rememberSession,
+                            onCheckedChange = onRememberChanged,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = BerryBlue,
+                                uncheckedColor = InkSlate,
+                                checkmarkColor = Color.White,
+                            ),
+                            modifier = Modifier.testTag("remember_me_switch"),
+                        )
+                        Text(
+                            text = "Remember Me",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = InkNavy,
+                        )
+                    }
+                    Text(
+                        text = "Google Protected",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = BerryBlue,
+                    )
+                }
 
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        color = Color(0xFFFEE2E2),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF991B1B),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                    if (!signingSha1.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Sha1DiagnosticBanner(
+                            sha1 = signingSha1,
+                            onCopied = { shaCopiedNote = true },
+                        )
+                        if (shaCopiedNote) {
+                            Text(
+                                text = "SHA-1 copied! Paste it in Firebase Console → Add fingerprint.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BerryBlue,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Primary bright blue Login pill button with arrow
+                BerryPrimaryGradientButton(
+                    text = "Login",
+                    loading = isSigningIn,
+                    loadingText = "Signing in…",
+                    enabled = !isSigningIn && isOnline,
+                    showArrow = true,
+                    onClick = onContinueWithGoogle,
+                    modifier = Modifier.testTag("login_google_button"),
+                )
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // Divider + centered Google "G" circle button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LightBorder)
+                    Text(
+                        text = "or continue with",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = InkSlate,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = LightBorder)
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Surface(
+                    color = Color.White,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, LightBorder),
+                    modifier = Modifier
+                        .size(56.dp)
+                        .shadow(4.dp, CircleShape, ambientColor = BerryBlue.copy(alpha = 0.16f))
+                        .clip(CircleShape)
+                        .clickable(enabled = !isSigningIn && isOnline, onClick = onContinueWithGoogle)
+                        .testTag("login_google_circle_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        GoogleGLogo(size = 24.dp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Sign Up prompt
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "Don't have an account?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkNavy,
+                    )
+                    TextButton(
+                        onClick = onNavigateToSignUp,
+                        enabled = !isSigningIn,
+                        modifier = Modifier.testTag("create_account_button"),
+                    ) {
+                        Text(
+                            text = "Sign Up",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = BerryBlue,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Follow Us | Download (kept right beside each other as requested)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -360,32 +334,30 @@ fun LoginScreen(
                         onClick = { showSocialSheet = true },
                         modifier = Modifier.testTag("login_social_links_button"),
                     ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Link, contentDescription = null, tint = BerryBlue, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Follow Us", maxLines = 1)
+                        Text("Follow Us", color = BerryBlue, maxLines = 1)
                     }
                     VerticalDivider(
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
                             .height(18.dp),
-                        color = colors.outlineVariant,
+                        color = LightBorder,
                     )
                     TextButton(
                         onClick = {
                             if (appConfig.apkDownloadUrl.isNotBlank()) {
                                 linkError = null
-                                openSafeHttpsUrl(context, appConfig.apkDownloadUrl) { msg ->
-                                    linkError = msg
-                                }
+                                openSafeHttpsUrl(context, appConfig.apkDownloadUrl) { msg -> linkError = msg }
                             } else {
                                 showDownloadSheet = true
                             }
                         },
                         modifier = Modifier.testTag("login_download_apk_button"),
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = BerryBlue, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Download", maxLines = 1)
+                        Text("Download", color = BerryBlue, maxLines = 1)
                     }
                 }
 
@@ -393,73 +365,77 @@ fun LoginScreen(
                     Text(
                         text = linkError!!,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.error,
+                        color = Color(0xFFB91C1C),
                         textAlign = TextAlign.Center,
                     )
                 }
 
-                if (showSocialSheet) {
-                    SocialLinksSheet(
-                        config = appConfig,
-                        onDismiss = { showSocialSheet = false },
-                        onError = { linkError = it },
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+
+    if (showSocialSheet) {
+        SocialLinksSheet(
+            config = appConfig,
+            onDismiss = { showSocialSheet = false },
+            onError = { linkError = it },
+        )
+    }
+
+    if (showDownloadSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showDownloadSheet = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            modifier = Modifier.testTag("download_apk_info_sheet"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFDDEBFF)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        tint = BerryBlue,
+                        modifier = Modifier.size(28.dp),
                     )
                 }
-
-                if (showDownloadSheet) {
-                    ModalBottomSheet(
-                        onDismissRequest = { showDownloadSheet = false },
-                        containerColor = colors.surface,
-                        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                        modifier = Modifier.testTag("download_apk_info_sheet"),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 24.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.primaryContainer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Download Berry Chat APK",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.onSurface,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "A direct APK download link has not been added yet. The admin can upload the APK (to Google Drive or GitHub Releases) and save the https:// link in Admin Panel (/naim) → APK Download Link.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(modifier = Modifier.height(18.dp))
-                            Button(
-                                onClick = { showDownloadSheet = false },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                            ) {
-                                Text("Got it")
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
-                    }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Download Berry Chat APK",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = InkNavy,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "A direct APK download link has not been published yet. The admin can upload the APK (e.g., Google Drive or GitHub Releases) and save the https:// link from the Admin Website or Admin Panel.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkSlate,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    onClick = { showDownloadSheet = false },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text("Got it")
                 }
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }

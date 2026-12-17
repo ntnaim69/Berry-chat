@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,17 +30,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Security
@@ -69,16 +72,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.GoogleAuthHelper
 import com.example.model.AppConfig
 import com.example.model.PrivateUser
 import com.example.model.PublicProfile
 import com.example.ui.components.BerryAvatar
-import com.example.ui.components.SocialLinksList
+import com.example.ui.components.Sha1DiagnosticBanner
+import com.example.ui.components.SocialLinksSheet
 import com.example.ui.components.openSafeHttpsUrl
+import com.example.ui.theme.BerryBlue
+import com.example.ui.theme.BerryTheme
+import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.CrimsonSoftPill
+import com.example.ui.theme.EmeraldOnline
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,6 +102,7 @@ fun SettingsScreen(
     isAdmin: Boolean = false,
     onBack: () -> Unit,
     onEditProfile: () -> Unit,
+    onOpenProfile: () -> Unit = onEditProfile,
     onOpenAdminPanel: () -> Unit = {},
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleRememberSession: (Boolean) -> Unit,
@@ -109,19 +120,21 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val berry = BerryTheme.colors
+    val signingSha1 = remember(context) { GoogleAuthHelper.getSigningSha1(context) }
 
+    var showPrivacySheet by remember { mutableStateOf(false) }
+    var showNotifSheet by remember { mutableStateOf(false) }
     var showBlockedSheet by remember { mutableStateOf(false) }
     var showSecuritySheet by remember { mutableStateOf(false) }
+    var showSocialSheet by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            onToggleNotifications(true)
-        } else {
-            onToast("Notification permission denied. Enable it in system settings.")
-        }
+        if (granted) onToggleNotifications(true)
+        else onToast("Notification permission denied. Enable it in system settings.")
     }
 
     Column(
@@ -130,23 +143,33 @@ fun SettingsScreen(
             .testTag("settings_screen")
             .background(colors.background)
             .statusBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(color = colors.surface, shadowElevation = 1.dp) {
-            Row(
+        // Centered Settings Top Bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .align(Alignment.CenterStart)
+                    .testTag("settings_back_button"),
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("settings_back_button"),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = colors.primary)
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Settings", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = stringResource(R.string.cd_back),
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(30.dp),
+                )
             }
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = colors.onSurface,
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
 
         Column(
@@ -154,17 +177,19 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-                .widthIn(max = 580.dp),
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .widthIn(max = 560.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Profile Header Card
+            // Elevated Profile Header Card matching mockup
             Surface(
                 color = colors.surface,
                 shape = RoundedCornerShape(22.dp),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = onEditProfile)
+                    .clickable(onClick = onOpenProfile)
                     .testTag("settings_profile_card"),
             ) {
                 Row(
@@ -174,70 +199,271 @@ fun SettingsScreen(
                     BerryAvatar(
                         photoData = myProfile.photoData,
                         displayName = myProfile.fullName,
-                        size = 58.dp,
+                        size = 62.dp,
                         showOnline = myProfile.showOnlineStatus,
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(myProfile.fullName, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
-                        Text("@${myProfile.username}", style = MaterialTheme.typography.bodySmall, color = colors.primary)
-                        if (!myPrivate?.email.isNullOrBlank()) {
-                            Text(myPrivate?.email.orEmpty(), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        Text(
+                            text = myProfile.fullName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "@${myProfile.username}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (myProfile.showOnlineStatus) EmeraldOnline else colors.onSurfaceVariant),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (myProfile.showOnlineStatus) "Online" else "Hidden",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                            )
                         }
                     }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
-                }
-            }
-
-            if (isAdmin) {
-                SettingsSectionTitle("ADMIN")
-                SettingsCard {
-                    SettingsNavRow(
-                        icon = Icons.Rounded.AdminPanelSettings,
-                        title = "Admin Panel (/naim)",
-                        subtitle = "Manage users, social links, notices, and APK link",
-                        tint = colors.primary,
-                        tag = "settings_admin_panel_row",
-                        onClick = onOpenAdminPanel,
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
             }
 
-            SettingsSectionTitle("PREFERENCES")
-            SettingsCard {
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.DarkMode,
-                    title = "Dark Navy Mode",
-                    subtitle = "Switch between light and dark navy theme",
-                    checked = darkMode,
-                    tag = "settings_dark_mode_switch",
-                    onCheckedChange = onToggleDarkMode,
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Lock,
-                    title = "Remember Me",
-                    subtitle = "Sign in automatically on this device",
-                    checked = rememberSession,
-                    tag = "settings_remember_switch",
-                    onCheckedChange = onToggleRememberSession,
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsNavRow(
-                    icon = Icons.Rounded.Edit,
-                    title = "Edit Profile",
-                    subtitle = "Update name, @username, bio, and photo",
-                    tag = "settings_edit_profile_row",
-                    onClick = onEditProfile,
-                )
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Clean grouped menu rows matching mockup
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(22.dp),
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.ManageAccounts,
+                        title = "Edit Profile",
+                        iconTint = BerryBlue,
+                        tag = "settings_edit_profile_row",
+                        onClick = onEditProfile,
+                    )
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleDarkMode(!darkMode) }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.DarkMode, contentDescription = null, tint = BerryBlue, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Text(
+                            text = "Dark Navy Mode",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = colors.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = darkMode,
+                            onCheckedChange = onToggleDarkMode,
+                            colors = SwitchDefaults.colors(checkedTrackColor = colors.primary),
+                            modifier = Modifier.testTag("settings_dark_mode_switch"),
+                        )
+                    }
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.Lock,
+                        title = "Privacy Settings",
+                        iconTint = BerryBlue,
+                        tag = "settings_privacy_row",
+                        onClick = { showPrivacySheet = true },
+                    )
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.Notifications,
+                        title = "Notification Settings",
+                        iconTint = BerryBlue,
+                        tag = "settings_notif_row",
+                        onClick = { showNotifSheet = true },
+                    )
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.Block,
+                        title = if (blockedProfiles.isEmpty()) "Blocked Users" else "Blocked Users (${blockedProfiles.size})",
+                        iconTint = CrimsonError,
+                        tag = "settings_blocked_users_row",
+                        onClick = { showBlockedSheet = true },
+                    )
+                    if (isAdmin) {
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsCleanRow(
+                            icon = Icons.Rounded.AdminPanelSettings,
+                            title = "Admin Panel (/naim)",
+                            iconTint = BerryBlue,
+                            tag = "settings_admin_panel_row",
+                            onClick = onOpenAdminPanel,
+                        )
+                    }
+                    if (appConfig.apkDownloadUrl.isNotBlank()) {
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsCleanRow(
+                            icon = Icons.Rounded.Download,
+                            title = "Download Latest APK",
+                            iconTint = BerryBlue,
+                            tag = "settings_download_apk_row",
+                            onClick = { openSafeHttpsUrl(context, appConfig.apkDownloadUrl, onToast) },
+                        )
+                    }
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.Link,
+                        title = "Follow Us & Social",
+                        iconTint = BerryBlue,
+                        tag = "settings_social_row",
+                        onClick = { showSocialSheet = true },
+                    )
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.Security,
+                        title = "Account Security",
+                        iconTint = BerryBlue,
+                        tag = "settings_security_row",
+                        onClick = { showSecuritySheet = true },
+                    )
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
+                        icon = Icons.Rounded.Delete,
+                        title = "Delete Account",
+                        iconTint = CrimsonError,
+                        textTint = colors.onSurface,
+                        tag = "settings_delete_account_row",
+                        onClick = { showDeleteDialog = true },
+                    )
+                }
             }
 
-            SettingsSectionTitle("NOTIFICATIONS")
-            SettingsCard {
-                SettingsSwitchRow(
+            Spacer(modifier = Modifier.height(26.dp))
+
+            // Soft pink Logout pill button matching mockup
+            Surface(
+                color = if (berry.isDark) CrimsonError.copy(alpha = 0.22f) else CrimsonSoftPill,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onLogout)
+                    .testTag("settings_logout_row"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        tint = CrimsonError,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Logout",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = CrimsonError,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = "Berry Chat v1.0.0 💙",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+
+    if (showPrivacySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPrivacySheet = false },
+            containerColor = colors.surface,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 22.dp),
+            ) {
+                Text(
+                    text = "Privacy Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+                HorizontalDivider(color = colors.outlineVariant)
+                SheetSwitchRow(
+                    icon = Icons.Rounded.Visibility,
+                    title = "Show Online Status",
+                    subtitle = "Let others see when you are active",
+                    checked = myProfile.showOnlineStatus,
+                    tag = "settings_online_status_switch",
+                    onCheckedChange = onToggleShowOnline,
+                )
+                SheetSwitchRow(
+                    icon = Icons.Rounded.PersonSearch,
+                    title = "Appear in User Search",
+                    subtitle = "Allow people to discover you by name",
+                    checked = myProfile.discoverable,
+                    tag = "settings_discoverable_switch",
+                    onCheckedChange = onToggleDiscoverable,
+                )
+                SheetSwitchRow(
+                    icon = Icons.Rounded.DoneAll,
+                    title = "Read Receipts",
+                    subtitle = "Show seen ticks when you read a message",
+                    checked = myPrivate?.readReceipts ?: true,
+                    tag = "settings_read_receipts_switch",
+                    onCheckedChange = onToggleReadReceipts,
+                )
+            }
+        }
+    }
+
+    if (showNotifSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showNotifSheet = false },
+            containerColor = colors.surface,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 22.dp),
+            ) {
+                Text(
+                    text = "Notification & Session",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+                HorizontalDivider(color = colors.outlineVariant)
+                SheetSwitchRow(
                     icon = Icons.Rounded.Notifications,
                     title = "Chat Notifications",
-                    subtitle = "Show local alerts for new messages while app is active",
+                    subtitle = "Show alerts for new messages while app is active",
                     checked = myPrivate?.notifyMessages ?: true,
                     tag = "settings_notifications_switch",
                     onCheckedChange = { enable ->
@@ -253,96 +479,24 @@ fun SettingsScreen(
                         }
                     },
                 )
-            }
-
-            SettingsSectionTitle("PRIVACY & SAFETY")
-            SettingsCard {
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Visibility,
-                    title = "Show Online Status",
-                    subtitle = "Let others see when you are active",
-                    checked = myProfile.showOnlineStatus,
-                    tag = "settings_online_status_switch",
-                    onCheckedChange = onToggleShowOnline,
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.PersonSearch,
-                    title = "Appear in User Search",
-                    subtitle = "Allow people to discover you by name",
-                    checked = myProfile.discoverable,
-                    tag = "settings_discoverable_switch",
-                    onCheckedChange = onToggleDiscoverable,
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.DoneAll,
-                    title = "Read Receipts",
-                    subtitle = "Show seen ticks when you read a message",
-                    checked = myPrivate?.readReceipts ?: true,
-                    tag = "settings_read_receipts_switch",
-                    onCheckedChange = onToggleReadReceipts,
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsNavRow(
-                    icon = Icons.Rounded.Block,
-                    title = "Blocked Users",
-                    subtitle = if (blockedProfiles.isEmpty()) "No blocked users" else "${blockedProfiles.size} blocked",
-                    tag = "settings_blocked_users_row",
-                    onClick = { showBlockedSheet = true },
+                SheetSwitchRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "Remember Me",
+                    subtitle = "Stay signed in automatically on this device",
+                    checked = rememberSession,
+                    tag = "settings_remember_switch",
+                    onCheckedChange = onToggleRememberSession,
                 )
             }
-
-            if (appConfig.apkDownloadUrl.isNotBlank()) {
-                SettingsSectionTitle("APP & UPDATES")
-                SettingsCard {
-                    SettingsNavRow(
-                        icon = Icons.Rounded.Download,
-                        title = "Download Latest APK",
-                        subtitle = "Open the official Berry Chat APK download link",
-                        tint = colors.primary,
-                        tag = "settings_download_apk_row",
-                        onClick = { openSafeHttpsUrl(context, appConfig.apkDownloadUrl, onToast) },
-                    )
-                }
-            }
-
-            SettingsSectionTitle("CONNECT & SOCIAL")
-            SettingsCard {
-                SocialLinksList(config = appConfig, onError = onToast)
-            }
-
-            SettingsSectionTitle("SECURITY & ACCOUNT")
-            SettingsCard {
-                SettingsNavRow(
-                    icon = Icons.Rounded.Security,
-                    title = "Account Security & Sign-In",
-                    subtitle = "Google Sign-In protection and privacy info",
-                    tag = "settings_security_row",
-                    onClick = { showSecuritySheet = true },
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsNavRow(
-                    icon = Icons.AutoMirrored.Rounded.Logout,
-                    title = "Logout",
-                    subtitle = "Sign out of Berry Chat on this device",
-                    tint = colors.primary,
-                    tag = "settings_logout_row",
-                    onClick = onLogout,
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsNavRow(
-                    icon = Icons.Rounded.DeleteForever,
-                    title = "Delete Account",
-                    subtitle = "Permanently remove your profile and @username",
-                    tint = colors.error,
-                    tag = "settings_delete_account_row",
-                    onClick = { showDeleteDialog = true },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showSocialSheet) {
+        SocialLinksSheet(
+            config = appConfig,
+            onDismiss = { showSocialSheet = false },
+            onError = onToast,
+        )
     }
 
     if (showBlockedSheet) {
@@ -415,13 +569,20 @@ fun SettingsScreen(
                 Text("Account Security", style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "• Berry Chat signs you in securely through your verified Google Account. No passwords are stored in the app or database.\n\n" +
-                        "• To change your password or enable 2-Step Verification, visit your Google Account security settings.\n\n" +
-                        "• Your email address, phone number, and blocked list are saved privately and can only be read by your account.\n\n" +
-                        "• Every 1-to-1 conversation is restricted strictly to its two participants.",
+                    text = "• Berry Chat signs you in through your verified Gmail / Google Account. No passwords are stored in the app.\n\n" +
+                        "• To update your password or 2-Step Verification, manage your Google Account security settings.\n\n" +
+                        "• Your email, phone number, and blocked list are private and readable only by your account.\n\n" +
+                        "• Every 1-to-1 conversation is strictly restricted to its two participants.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
+                if (!signingSha1.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Sha1DiagnosticBanner(
+                        sha1 = signingSha1,
+                        onCopied = { onToast("SHA-1 copied") },
+                    )
+                }
                 Spacer(modifier = Modifier.height(18.dp))
             }
         }
@@ -450,28 +611,42 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 8.dp, top = 18.dp, bottom = 8.dp),
-    )
-}
-
-@Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.fillMaxWidth(),
+private fun SettingsCleanRow(
+    icon: ImageVector,
+    title: String,
+    iconTint: Color,
+    textTint: Color = MaterialTheme.colorScheme.onSurface,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column { content() }
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = textTint,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
 @Composable
-private fun SettingsSwitchRow(
+private fun SheetSwitchRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -484,11 +659,11 @@ private fun SettingsSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingsIconBadge(icon, colors.primary)
-        Spacer(modifier = Modifier.width(12.dp))
+        Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -499,50 +674,6 @@ private fun SettingsSwitchRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(checkedTrackColor = colors.primary),
             modifier = Modifier.testTag(tag),
-        )
-    }
-}
-
-@Composable
-private fun SettingsNavRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    tag: String,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingsIconBadge(icon, if (tint == colors.onSurface) colors.primary else tint)
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = tint)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun SettingsIconBadge(icon: ImageVector, tint: Color) {
-    Surface(
-        color = tint.copy(alpha = 0.12f),
-        shape = CircleShape,
-        modifier = Modifier.size(38.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.padding(9.dp),
         )
     }
 }

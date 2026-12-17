@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,8 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Close
@@ -64,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -144,6 +147,7 @@ fun PrivateChatScreen(
 
     var draft by remember(partnerUid) { mutableStateOf("") }
     var showEmoji by remember { mutableStateOf(false) }
+    var showAttachTray by remember { mutableStateOf(false) }
     var replyTarget by remember(partnerUid) { mutableStateOf<ChatMessage?>(null) }
     var editTarget by remember(partnerUid) { mutableStateOf<ChatMessage?>(null) }
     var menuMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -238,6 +242,7 @@ fun PrivateChatScreen(
             recorder.start()
                 .onSuccess {
                     showEmoji = false
+                    showAttachTray = false
                     isRecording = true
                 }
                 .onFailure { onToast(it.message ?: "Unable to start microphone.") }
@@ -290,14 +295,16 @@ fun PrivateChatScreen(
                         modifier = Modifier.testTag("chat_back_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                             contentDescription = stringResource(R.string.cd_back),
-                            tint = colors.primary,
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                 } else {
                     Spacer(modifier = Modifier.width(12.dp))
                 }
+                val isPartnerOnline = partner?.online == true && partner.showOnlineStatus
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -310,32 +317,43 @@ fun PrivateChatScreen(
                     BerryAvatar(
                         photoData = partner?.photoData,
                         displayName = partnerName,
-                        size = 40.dp,
-                        showOnline = partner?.online == true && partner.showOnlineStatus,
+                        size = 42.dp,
+                        showOnline = isPartnerOnline,
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
                             text = partnerName,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontStyle = if (partnerTyping) FontStyle.Italic else FontStyle.Normal,
-                                fontWeight = if (partnerTyping) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = when {
-                                partnerTyping -> colors.primary
-                                partner?.online == true && partner.showOnlineStatus -> berry.onlineDot
-                                else -> colors.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isPartnerOnline && !partnerTyping) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(berry.onlineDot),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                            }
+                            Text(
+                                text = if (isPartnerOnline && !partnerTyping) "Online" else subtitle,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontStyle = if (partnerTyping) FontStyle.Italic else FontStyle.Normal,
+                                    fontWeight = if (partnerTyping || isPartnerOnline) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                                color = when {
+                                    partnerTyping -> colors.primary
+                                    isPartnerOnline -> colors.onSurfaceVariant
+                                    else -> colors.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 IconButton(
@@ -345,7 +363,7 @@ fun PrivateChatScreen(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = stringResource(R.string.cd_more_options),
-                        tint = colors.primary,
+                        tint = colors.onSurfaceVariant,
                     )
                 }
             }
@@ -637,30 +655,55 @@ fun PrivateChatScreen(
                             }
                         }
                     } else {
+                        fun triggerVoiceRecording() {
+                            showAttachTray = false
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                recorder.start()
+                                    .onSuccess {
+                                        showEmoji = false
+                                        showAttachTray = false
+                                        isRecording = true
+                                    }
+                                    .onFailure { onToast(it.message ?: "Unable to start recording.") }
+                            } else {
+                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+
                         // Standard Composer Row
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.Bottom,
                         ) {
                             IconButton(
                                 onClick = {
-                                    imagePicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                    )
+                                    val next = !showAttachTray
+                                    showAttachTray = next
+                                    if (next) showEmoji = false
                                 },
                                 enabled = !isEncoding && editTarget == null,
-                                modifier = Modifier.testTag("chat_attach_image"),
+                                modifier = Modifier.testTag("chat_attach_toggle"),
                             ) {
-                                Icon(Icons.Rounded.Image, contentDescription = stringResource(R.string.cd_attach_image), tint = colors.primary)
-                            }
-                            IconButton(
-                                onClick = { filePicker.launch(arrayOf("*/*")) },
-                                enabled = !isEncoding && editTarget == null,
-                                modifier = Modifier.testTag("chat_attach_file"),
-                            ) {
-                                Icon(Icons.Rounded.AttachFile, contentDescription = stringResource(R.string.cd_attach_file), tint = colors.primary)
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (showAttachTray) colors.primary else colors.onSurface),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (showAttachTray) Icons.Rounded.Close else Icons.Rounded.Add,
+                                        contentDescription = stringResource(R.string.cd_attachments),
+                                        tint = if (showAttachTray) Color.White else colors.surface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                             Surface(
                                 color = berry.searchBarBg,
@@ -680,7 +723,7 @@ fun PrivateChatScreen(
                                     ) {
                                         if (draft.isEmpty()) {
                                             Text(
-                                                text = "Message…",
+                                                text = "Type a message…",
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 color = colors.onSurfaceVariant,
                                             )
@@ -702,13 +745,17 @@ fun PrivateChatScreen(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { showEmoji = !showEmoji },
+                                        onClick = {
+                                            val next = !showEmoji
+                                            showEmoji = next
+                                            if (next) showAttachTray = false
+                                        },
                                         modifier = Modifier.testTag("chat_emoji_button"),
                                     ) {
                                         Icon(
                                             imageVector = if (showEmoji) Icons.Rounded.Keyboard else Icons.Rounded.EmojiEmotions,
                                             contentDescription = stringResource(R.string.cd_emoji),
-                                            tint = colors.primary,
+                                            tint = if (showEmoji) colors.primary else colors.onSurfaceVariant,
                                             modifier = Modifier.size(22.dp),
                                         )
                                     }
@@ -721,6 +768,7 @@ fun PrivateChatScreen(
                                     if (canSend) {
                                         val payload = draft.trim()
                                         draft = ""
+                                        showAttachTray = false
                                         onTypingChanged(false)
                                         if (editing != null) {
                                             val isLatest = messages.lastOrNull()?.id == editing.id
@@ -731,20 +779,7 @@ fun PrivateChatScreen(
                                             replyTarget = null
                                         }
                                     } else if (editing == null) {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO,
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted) {
-                                            recorder.start()
-                                                .onSuccess {
-                                                    showEmoji = false
-                                                    isRecording = true
-                                                }
-                                                .onFailure { onToast(it.message ?: "Unable to start recording.") }
-                                        } else {
-                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
+                                        triggerVoiceRecording()
                                     }
                                 },
                                 enabled = !isEncoding && (canSend || editTarget == null),
@@ -764,6 +799,59 @@ fun PrivateChatScreen(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showAttachTray && !isRecording && editTarget == null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AttachmentTile(
+                                    icon = Icons.Rounded.Image,
+                                    label = "Gallery",
+                                    contentDescription = stringResource(R.string.cd_attach_image),
+                                    tag = "chat_attach_image",
+                                    onClick = {
+                                        showAttachTray = false
+                                        imagePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AttachmentTile(
+                                    icon = Icons.Rounded.EmojiEmotions,
+                                    label = "Emoji",
+                                    contentDescription = stringResource(R.string.cd_emoji),
+                                    tag = "chat_attach_emoji",
+                                    onClick = {
+                                        showAttachTray = false
+                                        showEmoji = true
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AttachmentTile(
+                                    icon = Icons.Rounded.Mic,
+                                    label = "Voice",
+                                    contentDescription = stringResource(R.string.cd_record_voice),
+                                    tag = "chat_attach_voice",
+                                    onClick = { triggerVoiceRecording() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AttachmentTile(
+                                    icon = Icons.Rounded.AttachFile,
+                                    label = "File",
+                                    contentDescription = stringResource(R.string.cd_attach_file),
+                                    tag = "chat_attach_file",
+                                    onClick = {
+                                        showAttachTray = false
+                                        filePicker.launch(arrayOf("*/*"))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                         }
                     }
@@ -825,5 +913,49 @@ fun PrivateChatScreen(
     // Full-screen Image Preview
     previewImageBase64?.let { b64 ->
         FullScreenImageDialog(base64 = b64, onDismiss = { previewImageBase64 = null })
+    }
+}
+
+@Composable
+private fun AttachmentTile(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val berry = BerryTheme.colors
+    Surface(
+        onClick = onClick,
+        color = berry.searchBarBg,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 68.dp)
+            .testTag(tag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = colors.onSurface,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

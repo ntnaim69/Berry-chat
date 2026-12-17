@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#040A18" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Berry Chat — Admin Portal</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-glow bg-glow-top" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-bottom" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="36" height="36" fill="none">
+            <defs>
+              <linearGradient id="berryGrad" x1="6" y1="8" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38A8FF" />
+                <stop offset="100%" stop-color="#0B61FF" />
+              </linearGradient>
+              <linearGradient id="crownGrad" x1="27" y1="3" x2="42" y2="14" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFE066" />
+                <stop offset="100%" stop-color="#F59E0B" />
+              </linearGradient>
+            </defs>
+            <path d="M24 9C14.06 9 6 16.38 6 25.48c0 5.18 2.61 9.8 6.69 12.82v5.4c0 .7.75 1.14 1.36.8l5.88-3.28c1.31.36 2.67.54 4.07.54 9.94 0 18-7.38 18-16.28C42 16.38 33.94 9 24 9Z" fill="url(#berryGrad)" />
+            <path d="M13.8 29.8l7.3-11.4 4.6 4.7 8.4-4.7-7.4 11.4-4.5-4.7-8.4 4.7Z" fill="#FFFFFF" />
+            <path d="M28.6 10.6l1.5-5.7 3.7 3.2 4.3-2.5.4 5.7 4-1.2-2.2 5.4-11.7-4.9Z" fill="url(#crownGrad)" />
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">Berry <span class="accent">Chat</span></h1>
+          <p class="brand-sub">Admin Control Portal</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions" id="topbarActions">
+        <span class="user-pill hidden" id="signedInBadge"></span>
+        <button type="button" class="btn btn-ghost btn-sm hidden" id="btnResetConfigTop">Config</button>
+        <button type="button" class="btn btn-danger-soft btn-sm hidden" id="btnSignOutTop">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Loading View -->
+    <section class="card center-card" id="viewLoading">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="muted">Connecting to Berry Chat…</p>
+    </section>
+
+    <!-- View A: One-Time Firebase Web Setup -->
+    <section class="card narrow-card hidden" id="viewSetup">
+      <div class="card-header">
+        <span class="badge badge-blue">One-Time Setup</span>
+        <h2>Connect Firebase Web App</h2>
+        <p class="muted">
+          Paste your Firebase Web config from <strong>Firebase Console → Project settings → Your apps → Add app (&lt;/&gt;)</strong>.
+          Your project &amp; database IDs are pre-filled below. This saves locally in your browser (or add it as the
+          <code>FIREBASE_WEB_CONFIG</code> GitHub secret for automatic sign-in on every device).
+        </p>
+      </div>
+
+      <form id="setupForm" class="stack" novalidate>
+        <div class="field">
+          <label for="setupSnippet">Quick Paste (optional JSON or <code>firebaseConfig</code> snippet)</label>
+          <textarea id="setupSnippet" rows="5" placeholder='const firebaseConfig = { apiKey: "...", appId: "..." };'></textarea>
+        </div>
+
+        <div class="divider-label"><span>or enter manually</span></div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="setupApiKey">Web API Key</label>
+            <input id="setupApiKey" type="text" autocomplete="off" spellcheck="false" placeholder="Starts with AIza…" />
+          </div>
+          <div class="field">
+            <label for="setupAppId">Web App ID</label>
+            <input id="setupAppId" type="text" autocomplete="off" spellcheck="false" placeholder="1:...:web:..." />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="setupProjectId">Project ID</label>
+            <input id="setupProjectId" type="text" readonly />
+          </div>
+          <div class="field">
+            <label for="setupAuthDomain">Auth Domain</label>
+            <input id="setupAuthDomain" type="text" readonly />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="setupDatabaseId">Firestore Database ID</label>
+          <input id="setupDatabaseId" type="text" readonly />
+        </div>
+
+        <p class="inline-error hidden" id="setupError" role="alert"></p>
+
+        <button type="submit" class="btn btn-primary btn-full">Save &amp; Continue</button>
+      </form>
+    </section>
+
+    <!-- View B: Admin Sign-In Gate -->
+    <section class="card narrow-card center-card hidden" id="viewAuth">
+      <span class="badge badge-gold">Restricted Access</span>
+      <h2>Admin Sign In</h2>
+      <p class="muted" id="authSubtitle">
+        Sign in with the authorized verified admin Gmail account to manage Berry Chat links, announcements, and users.
+      </p>
+
+      <div class="alert-box hidden" id="authUnauthorizedBox" role="alert">
+        <strong>Access denied.</strong>
+        <span id="authUnauthorizedText"></span>
+      </div>
+
+      <p class="inline-error hidden" id="authError" role="alert"></p>
+
+      <button type="button" class="btn btn-google btn-full" id="btnGoogleSignIn">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3a7.17 7.17 0 0 1-10.67-3.77H1.4v3.09A12 12 0 0 0 12 24Z"/>
+          <path fill="#FBBC05" d="M5.39 14.33a7.21 7.21 0 0 1 0-4.66V6.58H1.4a12 12 0 0 0 0 10.84l3.99-3.09Z"/>
+          <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.4 6.58l3.99 3.09A7.15 7.15 0 0 1 12 4.77Z"/>
+        </svg>
+        <span id="btnGoogleSignInLabel">Continue with Gmail</span>
+      </button>
+
+      <div class="auth-footer-links">
+        <button type="button" class="btn btn-ghost btn-sm hidden" id="btnSwitchAccount">Sign Out</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnChangeConfig">Change Firebase Config</button>
+      </div>
+
+      <p class="helper-note">
+        Make sure your GitHub Pages domain (<code>ntnaim69.github.io</code>) is added under
+        <strong>Firebase Console → Authentication → Settings → Authorized domains</strong>.
+      </p>
+    </section>
+
+    <!-- View C: Admin Dashboard -->
+    <section class="stack-lg hidden" id="viewDashboard">
+      <!-- Live Stats -->
+      <div class="stats-grid">
+        <article class="stat-card">
+          <span class="stat-label">Total Users</span>
+          <strong class="stat-value" id="statTotalUsers">–</strong>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Online Now</span>
+          <strong class="stat-value online" id="statOnlineUsers">–</strong>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Hidden Users</span>
+          <strong class="stat-value warn" id="statHiddenUsers">–</strong>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">APK Link</span>
+          <strong class="stat-value" id="statApkStatus">–</strong>
+        </article>
+      </div>
+
+      <!-- Mobile/Desktop Section Tabs -->
+      <div class="tabs" role="tablist" aria-label="Admin sections">
+        <button type="button" class="tab active" role="tab" aria-selected="true" id="tabConfig" data-target="panelConfig">
+          App Config &amp; Links
+        </button>
+        <button type="button" class="tab" role="tab" aria-selected="false" id="tabUsers" data-target="panelUsers">
+          Users Directory
+        </button>
+      </div>
+
+      <!-- Panel 1: App Config & Social Links -->
+      <section class="card" id="panelConfig" role="tabpanel" aria-labelledby="tabConfig">
+        <div class="panel-head">
+          <div>
+            <h2>App Config &amp; Social Links</h2>
+            <p class="muted">Changes sync immediately to every Berry Chat Android user.</p>
+          </div>
+          <span class="meta-text" id="configUpdatedLabel">Not saved yet</span>
+        </div>
+
+        <form id="configForm" class="stack" novalidate>
+          <div class="field">
+            <div class="label-row">
+              <label for="cfgAnnouncement">Global Announcement Banner</label>
+              <span class="counter" id="announcementCount">0 / 240</span>
+            </div>
+            <textarea id="cfgAnnouncement" rows="2" maxlength="240" placeholder="Shown at the top of the Chats screen (leave empty to hide)"></textarea>
+          </div>
+
+          <div class="field">
+            <label for="cfgApkUrl">APK Download URL (https://)</label>
+            <input id="cfgApkUrl" type="url" maxlength="300" placeholder="https://github.com/ntnaim69/Berry-chat/releases/latest" />
+          </div>
+
+          <div class="divider-label"><span>Follow Us &amp; Contact Links</span></div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfgFacebook">Facebook URL</label>
+              <input id="cfgFacebook" type="url" maxlength="300" placeholder="https://www.facebook.com/..." />
+            </div>
+            <div class="field">
+              <label for="cfgInstagram">Instagram URL</label>
+              <input id="cfgInstagram" type="url" maxlength="300" placeholder="https://www.instagram.com/..." />
+            </div>
+            <div class="field">
+              <label for="cfgTiktok">TikTok URL</label>
+              <input id="cfgTiktok" type="url" maxlength="300" placeholder="https://www.tiktok.com/@..." />
+            </div>
+            <div class="field">
+              <label for="cfgYoutube">YouTube URL</label>
+              <input id="cfgYoutube" type="url" maxlength="300" placeholder="https://youtube.com/@..." />
+            </div>
+            <div class="field">
+              <label for="cfgTelegram">Telegram URL</label>
+              <input id="cfgTelegram" type="url" maxlength="300" placeholder="https://t.me/..." />
+            </div>
+            <div class="field">
+              <label for="cfgMessenger">Messenger URL</label>
+              <input id="cfgMessenger" type="url" maxlength="300" placeholder="https://m.me/..." />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cfgWhatsapp">WhatsApp Number (with country code)</label>
+            <input id="cfgWhatsapp" type="tel" maxlength="24" placeholder="+8801..." />
+          </div>
+
+          <p class="inline-error hidden" id="configError" role="alert"></p>
+
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost" id="btnReloadConfig">Reload</button>
+            <button type="submit" class="btn btn-primary" id="btnSaveConfig">Save Changes</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Panel 2: Users Directory -->
+      <section class="card hidden" id="panelUsers" role="tabpanel" aria-labelledby="tabUsers">
+        <div class="panel-head">
+          <div>
+            <h2>Users Directory</h2>
+            <p class="muted">Showing up to 100 public profiles. Toggle whether a user appears in search.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshUsers">Refresh</button>
+        </div>
+
+        <div class="search-row">
+          <input id="userSearchInput" type="search" placeholder="Search by name or @username…" aria-label="Search users" />
+          <select id="userFilterSelect" aria-label="Filter users">
+            <option value="all">All users</option>
+            <option value="online">Online only</option>
+            <option value="visible">Visible only</option>
+            <option value="hidden">Hidden only</option>
+          </select>
+        </div>
+
+        <p class="inline-error hidden" id="usersError" role="alert"></p>
+        <div class="users-list" id="usersList" aria-live="polite"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>Berry Chat Admin Portal • Secured by Firebase Authentication &amp; Firestore Rules</p>
+  </footer>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./config.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
