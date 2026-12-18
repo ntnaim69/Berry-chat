@@ -888,6 +888,7 @@ private fun BerrySignedInApp(
                                                 },
                                                 onCheckUsername = vm::checkUsernameAvailable,
                                                 onSaveProfile = vm::updateProfile,
+                                                onSaveCoverBackground = vm::updateCoverBackground,
                                                 onToast = vm::emitMessage,
                                             )
                                         }

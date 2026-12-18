@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,11 +81,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +98,10 @@ import com.example.model.PublicProfile
 import com.example.model.isValidUsernameFormat
 import com.example.model.normalizeUsername
 import com.example.ui.components.BerryAvatar
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.components.ProfileCoverBanner
+import com.example.ui.components.ProfileCoverSheet
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.BerryMessengerEnd
 import com.example.ui.theme.BerryMessengerStart
@@ -139,6 +142,7 @@ fun UserProfileScreen(
         photoData: String?,
         onDone: () -> Unit,
     ) -> Unit,
+    onSaveCoverBackground: (preset: String, coverData: String?, onDone: () -> Unit) -> Unit = { _, _, _ -> },
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -151,6 +155,7 @@ fun UserProfileScreen(
     val scope = rememberCoroutineScope()
 
     var showEditSheet by remember(startInEdit) { mutableStateOf(startInEdit && isSelf) }
+    var showCoverSheet by remember { mutableStateOf(false) }
     var editPhotoData by remember(profile?.photoData) { mutableStateOf(profile?.photoData) }
     var editPhotoChanged by remember { mutableStateOf(false) }
     var encodingPhoto by remember { mutableStateOf(false) }
@@ -204,17 +209,16 @@ fun UserProfileScreen(
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Full-bleed Night-Sky Cover Banner + Left-Aligned Overlapping Avatar
+        // Customizable Cover Banner + Liquid Glass controls + Left-Aligned Overlapping Avatar
         Box(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp),
+                    .height(220.dp),
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_profile_cover_1797486024072),
-                    contentDescription = stringResource(R.string.cd_profile_cover),
-                    contentScale = ContentScale.Crop,
+                ProfileCoverBanner(
+                    coverPreset = profile?.coverPreset,
+                    coverData = profile?.coverData,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -223,8 +227,9 @@ fun UserProfileScreen(
                         .background(
                             Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = 0.42f),
-                                0.35f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.20f),
+                                0.40f to Color.Transparent,
+                                0.80f to Color.Transparent,
+                                1.0f to colors.surface.copy(alpha = 0.65f),
                             ),
                         ),
                 )
@@ -232,30 +237,56 @@ fun UserProfileScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
+                    LiquidGlassIconButton(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.cd_back),
+                        iconSize = 26.dp,
                         onClick = onBack,
                         modifier = Modifier.testTag("profile_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    IconButton(
+                    )
+                    LiquidGlassIconButton(
+                        icon = if (isSelf) Icons.Rounded.Settings else Icons.Rounded.MoreVert,
+                        contentDescription = if (isSelf) stringResource(R.string.cd_settings) else stringResource(R.string.cd_more_options),
+                        iconSize = 21.dp,
                         onClick = if (isSelf) onOpenSettings else onOpenUserMenu,
                         modifier = Modifier.testTag("profile_top_action_button"),
+                    )
+                }
+
+                if (isSelf) {
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        tintColor = Color(0xFF0A1A3A),
+                        tintAlpha = 0.62f,
+                        borderAlpha = 0.50f,
+                        elevation = 8.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp)
+                            .clickable { showCoverSheet = true }
+                            .testTag("profile_edit_cover_button"),
                     ) {
-                        Icon(
-                            imageVector = if (isSelf) Icons.Rounded.Settings else Icons.Rounded.MoreVert,
-                            contentDescription = if (isSelf) stringResource(R.string.cd_settings) else stringResource(R.string.cd_more_options),
-                            tint = Color.White,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Wallpaper,
+                                contentDescription = stringResource(R.string.cd_edit_cover),
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Background",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }
@@ -374,29 +405,39 @@ fun UserProfileScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Clean 3-column real stats row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+            // Clean 3-column real stats card
+            Surface(
+                color = colors.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(20.dp)),
             ) {
-                if (isSelf) {
-                    ProfileStatColumn(value = chatCount.toString(), label = "Chats")
-                    ProfileStatColumn(value = activeCount.toString(), label = "Active")
-                    ProfileStatColumn(value = friendCount.toString(), label = "Friends")
-                } else {
-                    ProfileStatColumn(
-                        value = if (profile?.online == true && profile.showOnlineStatus) "Online" else "Offline",
-                        label = "Status",
-                    )
-                    ProfileStatColumn(
-                        value = if (profile?.discoverable == true) "Public" else "Hidden",
-                        label = "Directory",
-                    )
-                    ProfileStatColumn(value = "1:1", label = "Private")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    if (isSelf) {
+                        ProfileStatColumn(value = chatCount.toString(), label = "Chats")
+                        ProfileStatColumn(value = activeCount.toString(), label = "Active")
+                        ProfileStatColumn(value = friendCount.toString(), label = "Friends")
+                    } else {
+                        ProfileStatColumn(
+                            value = if (profile?.online == true && profile.showOnlineStatus) "Online" else "Offline",
+                            label = "Status",
+                        )
+                        ProfileStatColumn(
+                            value = if (profile?.discoverable == true) "Public" else "Hidden",
+                            label = "Directory",
+                        )
+                        ProfileStatColumn(value = "1:1", label = "Private")
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Primary full-width royal-blue gradient pill button
             Box(
@@ -485,12 +526,27 @@ fun UserProfileScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Quick menu rows matching mockup
+            // Grouped modern menu card
             if (isSelf) {
-                ProfileMenuRow(Icons.Rounded.Settings, "Account Settings", onClick = onOpenSettings, tag = "profile_settings_button")
-                ProfileMenuRow(Icons.Rounded.Lock, "Privacy Settings", onClick = onOpenSettings)
-                ProfileMenuRow(Icons.Rounded.Notifications, "Notification Settings", onClick = onOpenSettings)
-                ProfileMenuRow(Icons.Rounded.Block, "Blocked Users", onClick = onOpenSettings)
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, colors.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(20.dp)),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        ProfileMenuRow(Icons.Rounded.Wallpaper, "Change Cover Background", onClick = { showCoverSheet = true }, tag = "profile_cover_menu_row")
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                        ProfileMenuRow(Icons.Rounded.Settings, "Account Settings", onClick = onOpenSettings, tag = "profile_settings_button")
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                        ProfileMenuRow(Icons.Rounded.Lock, "Privacy Settings", onClick = onOpenSettings)
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                        ProfileMenuRow(Icons.Rounded.Notifications, "Notification Settings", onClick = onOpenSettings)
+                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                        ProfileMenuRow(Icons.Rounded.Block, "Blocked Users", onClick = onOpenSettings)
+                    }
+                }
 
                 if (privateUser != null) {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -679,6 +735,17 @@ fun UserProfileScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showCoverSheet && isSelf && profile != null) {
+        ProfileCoverSheet(
+            currentPreset = profile.coverPreset,
+            currentCoverData = profile.coverData,
+            isBusy = isBusy,
+            onSave = onSaveCoverBackground,
+            onError = onToast,
+            onDismiss = { showCoverSheet = false },
+        )
     }
 }
 

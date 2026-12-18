@@ -81,6 +81,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.AiChatMessage
 import com.example.ui.components.FullScreenImageDialog
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.NaimAiOrb
 import com.example.ui.components.decodeBase64ImageBitmap
 import com.example.ui.components.formatMessageTime
@@ -143,77 +145,77 @@ fun NaimAiScreen(
             .imePadding()
             .testTag("naim_ai_screen"),
     ) {
-        // Header
-        Surface(color = AiHeaderBg, modifier = Modifier.fillMaxWidth()) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("naim_ai_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                    NaimAiOrb(size = 36.dp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Naim AI",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                color = Color(0xFF5B4BFF).copy(alpha = 0.28f),
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, Color(0xFF7CEEFF).copy(alpha = 0.4f)),
-                            ) {
-                                Text(
-                                    text = "AI",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    color = Color(0xFF7CEEFF),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
+        // Liquid Glass Header
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            tintColor = Color(0xFF081736),
+            tintAlpha = 0.78f,
+            borderAlpha = 0.34f,
+            elevation = 10.dp,
+            highlightTop = false,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LiquidGlassIconButton(
+                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = stringResource(R.string.cd_back),
+                    iconSize = 26.dp,
+                    onClick = onBack,
+                    modifier = Modifier.testTag("naim_ai_back_button"),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                NaimAiOrb(size = 36.dp)
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (isGenerating) "Thinking…" else "Ask me anything in Bengali or English",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AiMutedText,
+                            text = "Naim AI",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    if (messages.isNotEmpty() && !isGenerating) {
-                        IconButton(
-                            onClick = { showClearDialog = true },
-                            modifier = Modifier.testTag("naim_ai_clear_button"),
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = Color(0xFF5B4BFF).copy(alpha = 0.32f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, Color(0xFF7CEEFF).copy(alpha = 0.5f)),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteSweep,
-                                contentDescription = stringResource(R.string.cd_clear_ai_chat),
-                                tint = AiMutedText,
+                            Text(
+                                text = "AI",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color(0xFF7CEEFF),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                             )
                         }
                     }
+                    Text(
+                        text = if (isGenerating) "Thinking…" else "Ask me anything in Bengali or English",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AiMutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                HorizontalDivider(color = AiBubbleBorder.copy(alpha = 0.5f))
+                if (messages.isNotEmpty() && !isGenerating) {
+                    LiquidGlassIconButton(
+                        icon = Icons.Rounded.DeleteSweep,
+                        contentDescription = stringResource(R.string.cd_clear_ai_chat),
+                        tint = AiMutedText,
+                        iconSize = 20.dp,
+                        onClick = { showClearDialog = true },
+                        modifier = Modifier.testTag("naim_ai_clear_button"),
+                    )
+                }
             }
         }
 
@@ -262,19 +264,20 @@ fun NaimAiScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         StarterPrompts.forEachIndexed { idx, prompt ->
-                            Surface(
-                                color = AiBubbleBg,
+                            LiquidGlassSurface(
                                 shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, AiBubbleBorder),
+                                tintColor = Color(0xFF0E2146),
+                                tintAlpha = 0.65f,
+                                borderAlpha = 0.36f,
+                                elevation = 4.dp,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
                                     .clickable { onSend(prompt, null) }
                                     .testTag("naim_ai_starter_$idx"),
                             ) {
                                 Text(
                                     text = prompt,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.92f),
+                                    color = Color.White.copy(alpha = 0.94f),
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 )
                             }
@@ -392,80 +395,85 @@ fun NaimAiScreen(
             }
         }
 
-        // Composer
-        Surface(color = AiHeaderBg, modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+        // Floating Liquid Glass Composer
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                tintColor = Color(0xFF081736),
+                tintAlpha = 0.78f,
+                borderAlpha = 0.42f,
+                elevation = 12.dp,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                if (pendingImageUri != null) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 8.dp, bottom = 8.dp)
-                            .size(68.dp),
-                    ) {
-                        AsyncImage(
-                            model = pendingImageUri,
-                            contentDescription = "Selected photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, AiBubbleBorder, RoundedCornerShape(12.dp)),
-                        )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                ) {
+                    if (pendingImageUri != null) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .clickable { pendingImageUri = null },
-                            contentAlignment = Alignment.Center,
+                                .padding(start = 8.dp, top = 4.dp, bottom = 8.dp)
+                                .size(68.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_close),
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp),
+                            AsyncImage(
+                                model = pendingImageUri,
+                                contentDescription = "Selected photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, AiBubbleBorder, RoundedCornerShape(12.dp)),
                             )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .clickable { pendingImageUri = null },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.cd_close),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    IconButton(
-                        onClick = {
-                            imagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                imagePicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            enabled = !isGenerating,
+                            modifier = Modifier.testTag("naim_ai_attach_image"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = "Attach photo",
+                                tint = Color(0xFF7CEEFF),
                             )
-                        },
-                        enabled = !isGenerating,
-                        modifier = Modifier.testTag("naim_ai_attach_image"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = "Attach photo",
-                            tint = Color(0xFF7CEEFF),
-                        )
-                    }
+                        }
 
-                    Surface(
-                        color = AiBubbleBg,
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.dp, AiBubbleBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 46.dp, max = 120.dp),
-                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .weight(1f)
+                                .heightIn(min = 46.dp, max = 120.dp)
+                                .padding(horizontal = 6.dp, vertical = 12.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (draft.isEmpty()) {
@@ -490,7 +498,6 @@ fun NaimAiScreen(
                                     .testTag("naim_ai_input"),
                             )
                         }
-                    }
 
                     Spacer(modifier = Modifier.width(6.dp))
 
@@ -535,6 +542,7 @@ fun NaimAiScreen(
                 }
             }
         }
+    }
     }
 
     if (showClearDialog) {

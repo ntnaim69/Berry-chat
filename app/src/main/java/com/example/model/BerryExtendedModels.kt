@@ -160,6 +160,70 @@ val ChatWallpapers: List<ChatWallpaperPreset> = listOf(
 fun chatWallpaperById(id: String?): ChatWallpaperPreset =
     ChatWallpapers.firstOrNull { it.id == id } ?: ChatWallpapers.first()
 
+object ProfileCoverId {
+    const val DEFAULT = "DEFAULT"
+    const val AURORA = "AURORA"
+    const val OCEAN_GLOW = "OCEAN_GLOW"
+    const val SUNSET_NEBULA = "SUNSET_NEBULA"
+    const val VIOLET_COSMOS = "VIOLET_COSMOS"
+    const val EMERALD_NIGHT = "EMERALD_NIGHT"
+    const val ROSE_DUSK = "ROSE_DUSK"
+    const val MIDNIGHT_GOLD = "MIDNIGHT_GOLD"
+    const val CUSTOM = "CUSTOM"
+}
+
+data class ProfileCoverPreset(
+    val id: String,
+    val label: String,
+    val colors: List<Color>,
+)
+
+val ProfileCovers: List<ProfileCoverPreset> = listOf(
+    ProfileCoverPreset(
+        id = ProfileCoverId.DEFAULT,
+        label = "Starry Moon",
+        colors = listOf(Color(0xFF04102B), Color(0xFF0B2F70), Color(0xFF195CC8)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.AURORA,
+        label = "Aurora",
+        colors = listOf(Color(0xFF071B36), Color(0xFF0E6C8F), Color(0xFF39C6B8)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.OCEAN_GLOW,
+        label = "Ocean Glow",
+        colors = listOf(Color(0xFF03152E), Color(0xFF0260A8), Color(0xFF06B6D4)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.SUNSET_NEBULA,
+        label = "Sunset",
+        colors = listOf(Color(0xFF2B1037), Color(0xFFB83B5E), Color(0xFFF08A5D)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.VIOLET_COSMOS,
+        label = "Cosmos",
+        colors = listOf(Color(0xFF0F0B2E), Color(0xFF4C1D95), Color(0xFF9333EA)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.EMERALD_NIGHT,
+        label = "Emerald",
+        colors = listOf(Color(0xFF051C16), Color(0xFF047857), Color(0xFF34D399)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.ROSE_DUSK,
+        label = "Rose Dusk",
+        colors = listOf(Color(0xFF24091B), Color(0xFF9D174D), Color(0xFFFB7185)),
+    ),
+    ProfileCoverPreset(
+        id = ProfileCoverId.MIDNIGHT_GOLD,
+        label = "Gold Night",
+        colors = listOf(Color(0xFF071026), Color(0xFF1E3A8A), Color(0xFFD97706)),
+    ),
+)
+
+fun profileCoverById(id: String?): ProfileCoverPreset =
+    ProfileCovers.firstOrNull { it.id == id } ?: ProfileCovers.first()
+
 object FriendStatus {
     const val PENDING = "PENDING"
     const val ACCEPTED = "ACCEPTED"

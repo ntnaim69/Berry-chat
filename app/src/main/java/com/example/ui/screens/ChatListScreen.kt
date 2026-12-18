@@ -100,6 +100,10 @@ import com.example.ui.components.BerryAvatar
 import com.example.ui.components.BerryLogoMark
 import com.example.ui.components.BerryWordmark
 import com.example.ui.components.CreateGroupSheet
+import com.example.ui.components.LiquidGlassBottomNav
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.components.LiquidNavItem
 import com.example.ui.components.NaimAiOrb
 import com.example.ui.components.NoteComposerDialog
 import com.example.ui.components.NoteViewerSheet
@@ -286,14 +290,52 @@ fun ChatListScreen(
         merged.values.take(15)
     }
 
-    val navBg = Color(0xFF061124)
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .testTag("chat_list_screen")
-            .background(ObsidianNavy),
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFF061634),
+                        0.32f to ObsidianNavy,
+                        0.72f to Color(0xFF050F26),
+                        1.0f to Color(0xFF030A18),
+                    ),
+                ),
+            ),
     ) {
+        // Subtle ambient cyan glow behind header & floating dock for liquid glass depth
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(260.dp)
+                .offset(x = 60.dp, y = (-60).dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            BerryNeonCyan.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(170.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            BerryNeonBlue.copy(alpha = 0.16f),
+                            Color(0xFF020714).copy(alpha = 0.90f),
+                        ),
+                    ),
+                ),
+        )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -308,11 +350,11 @@ fun ChatListScreen(
             )
         }
 
-        // Top Bar: "Berry Chat" with golden crown + Search + Add icons
+        // Top Bar: "Berry Chat" with golden crown + Liquid Glass Search & Add buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BerryWordmark(
@@ -324,7 +366,9 @@ fun ChatListScreen(
                     .clickable(onClick = onOpenOwnProfile)
                     .testTag("chatlist_own_avatar_button"),
             )
-            IconButton(
+            LiquidGlassIconButton(
+                icon = Icons.Rounded.Search,
+                contentDescription = stringResource(R.string.cd_search),
                 onClick = {
                     if (searchOpen && searchQuery.isEmpty()) {
                         searchOpen = false
@@ -333,30 +377,19 @@ fun ChatListScreen(
                     }
                 },
                 modifier = Modifier.testTag("chatlist_search_toggle"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = stringResource(R.string.cd_search),
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            )
             Box {
-                IconButton(
+                LiquidGlassIconButton(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.cd_new_chat),
+                    iconSize = 24.dp,
                     onClick = { showAddMenu = true },
                     modifier = Modifier.testTag("chatlist_new_chat_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_new_chat),
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
+                )
                 DropdownMenu(
                     expanded = showAddMenu,
                     onDismissRequest = { showAddMenu = false },
-                    containerColor = CardNavy,
+                    containerColor = Color(0xFF0C1B3B),
                 ) {
                     DropdownMenuItem(
                         text = { Text("New Chat", color = Color.White) },
@@ -381,15 +414,18 @@ fun ChatListScreen(
             }
         }
 
-        // Expandable Dark Search Pill
+        // Expandable Liquid Glass Search Pill
         AnimatedVisibility(visible = searchOpen || searchQuery.isNotBlank()) {
-            Surface(
-                color = CardNavy,
+            LiquidGlassSurface(
                 shape = RoundedCornerShape(50),
+                tintColor = Color(0xFF0D2047),
+                tintAlpha = 0.72f,
+                borderAlpha = 0.38f,
+                elevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .height(46.dp),
+                    .height(48.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -400,7 +436,7 @@ fun ChatListScreen(
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = InkMutedBlue,
+                        tint = BerryNeonCyan,
                         modifier = Modifier.size(19.dp),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -444,50 +480,61 @@ fun ChatListScreen(
             }
         }
 
-        // Underline Tabs: Chats | Groups | Active (N) •
+        // Liquid Glass Segmented Sub-Tabs: Chats | Groups | Active (N) •
         if (bottomTab != HomeBottomTab.PEOPLE && searchQuery.isBlank()) {
-            Row(
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                tintColor = Color(0xFF0A1B3E),
+                tintAlpha = 0.56f,
+                borderAlpha = 0.28f,
+                elevation = 2.dp,
+                highlightTop = false,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
-                SubTabItem(
-                    label = "Chats",
-                    selected = subTab == HomeSubTab.CHATS,
-                    showGreenDot = false,
-                    onClick = { subTab = HomeSubTab.CHATS },
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_chats"),
-                )
-                SubTabItem(
-                    label = if (groups.isNotEmpty()) "Groups (${groups.size})" else "Groups",
-                    selected = subTab == HomeSubTab.GROUPS,
-                    showGreenDot = false,
-                    onClick = { subTab = HomeSubTab.GROUPS },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_groups"),
-                )
-                SubTabItem(
-                    label = "Active (${activePeople.size})",
-                    selected = subTab == HomeSubTab.ACTIVE,
-                    showGreenDot = true,
-                    onClick = { subTab = HomeSubTab.ACTIVE },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_active"),
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                ) {
+                    SubTabItem(
+                        label = "Chats",
+                        selected = subTab == HomeSubTab.CHATS,
+                        showGreenDot = false,
+                        onClick = { subTab = HomeSubTab.CHATS },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tab_chats"),
+                    )
+                    SubTabItem(
+                        label = if (groups.isNotEmpty()) "Groups (${groups.size})" else "Groups",
+                        selected = subTab == HomeSubTab.GROUPS,
+                        showGreenDot = false,
+                        onClick = { subTab = HomeSubTab.GROUPS },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tab_groups"),
+                    )
+                    SubTabItem(
+                        label = "Active (${activePeople.size})",
+                        selected = subTab == HomeSubTab.ACTIVE,
+                        showGreenDot = true,
+                        onClick = { subTab = HomeSubTab.ACTIVE },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("tab_active"),
+                    )
+                }
             }
-            HorizontalDivider(color = DarkBorder.copy(alpha = 0.55f))
         }
 
-        // Main Scrollable Content
+        // Main Scrollable Content (scrolls behind floating liquid glass dock)
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 84.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 112.dp),
         ) {
             when {
                 searchQuery.isNotBlank() -> {
@@ -797,86 +844,81 @@ fun ChatListScreen(
                 }
             }
         }
-
-        // 4-tab Bottom Navigation Bar (Home, People, Chats with red badge, Settings)
-        HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(navBg)
-                .navigationBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BottomNavTab(
-                label = "Home",
-                icon = Icons.Rounded.Home,
-                selected = bottomTab == HomeBottomTab.HOME,
-                badgeCount = 0,
-                onClick = {
-                    bottomTab = HomeBottomTab.HOME
-                    subTab = HomeSubTab.CHATS
-                    searchOpen = false
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("nav_home"),
-            )
-            BottomNavTab(
-                label = "People",
-                icon = if (bottomTab == HomeBottomTab.PEOPLE) Icons.Rounded.Groups else Icons.Rounded.Group,
-                selected = bottomTab == HomeBottomTab.PEOPLE,
-                badgeCount = incomingCount,
-                onClick = { bottomTab = HomeBottomTab.PEOPLE },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("nav_people"),
-            )
-            BottomNavTab(
-                label = "Chats",
-                icon = if (bottomTab == HomeBottomTab.CHATS) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline,
-                selected = bottomTab == HomeBottomTab.CHATS,
-                badgeCount = totalUnread,
-                onClick = {
-                    bottomTab = HomeBottomTab.CHATS
-                    subTab = HomeSubTab.CHATS
-                    searchOpen = false
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("nav_chats"),
-            )
-            BottomNavTab(
-                label = "Settings",
-                icon = Icons.Rounded.Settings,
-                selected = false,
-                badgeCount = 0,
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("chatlist_settings_button"),
-            )
-        }
     }
 
-        // Floating Naim AI Orb FAB above bottom nav
-        Surface(
-            onClick = onOpenNaimAi,
+        // Floating Naim AI Orb FAB with liquid glass rim above dock
+        LiquidGlassSurface(
             shape = CircleShape,
-            color = Color(0xFF0A162E),
-            shadowElevation = 10.dp,
+            tintColor = Color(0xFF0A1D42),
+            tintAlpha = 0.80f,
+            borderAlpha = 0.60f,
+            elevation = 14.dp,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 18.dp, bottom = 78.dp)
-                .size(56.dp)
+                .padding(end = 18.dp, bottom = 92.dp)
+                .size(58.dp)
+                .clickable(onClick = onOpenNaimAi)
                 .testTag("naim_ai_fab"),
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 NaimAiOrb(size = 44.dp)
             }
         }
+
+        // Floating Liquid Glass Bottom Navigation Dock
+        val navItems = listOf(
+            LiquidNavItem(
+                label = "Home",
+                icon = Icons.Rounded.Home,
+                selectedIcon = Icons.Rounded.Home,
+                badgeCount = 0L,
+                testTag = "nav_home",
+                onClick = {
+                    bottomTab = HomeBottomTab.HOME
+                    subTab = HomeSubTab.CHATS
+                    searchOpen = false
+                },
+            ),
+            LiquidNavItem(
+                label = "People",
+                icon = Icons.Rounded.Group,
+                selectedIcon = Icons.Rounded.Groups,
+                badgeCount = incomingCount,
+                testTag = "nav_people",
+                onClick = { bottomTab = HomeBottomTab.PEOPLE },
+            ),
+            LiquidNavItem(
+                label = "Chats",
+                icon = Icons.Rounded.ChatBubbleOutline,
+                selectedIcon = Icons.Rounded.ChatBubble,
+                badgeCount = totalUnread,
+                testTag = "nav_chats",
+                onClick = {
+                    bottomTab = HomeBottomTab.CHATS
+                    subTab = HomeSubTab.CHATS
+                    searchOpen = false
+                },
+            ),
+            LiquidNavItem(
+                label = "Settings",
+                icon = Icons.Rounded.Settings,
+                selectedIcon = Icons.Rounded.Settings,
+                badgeCount = 0L,
+                testTag = "chatlist_settings_button",
+                onClick = onOpenSettings,
+            ),
+        )
+        val selectedNavIndex = when (bottomTab) {
+            HomeBottomTab.HOME -> 0
+            HomeBottomTab.PEOPLE -> 1
+            HomeBottomTab.CHATS -> 2
+        }
+        LiquidGlassBottomNav(
+            items = navItems,
+            selectedIndex = selectedNavIndex,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     if (showNoteComposer) {
@@ -919,16 +961,36 @@ private fun SubTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    val bgModifier = if (selected) {
+        Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        BerryNeonCyan.copy(alpha = 0.28f),
+                        BerryNeonBlue.copy(alpha = 0.24f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(18.dp),
+            )
+    } else {
+        Modifier.clip(RoundedCornerShape(18.dp))
+    }
+
+    Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 42.dp)
+            .then(bgModifier)
             .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Bottom,
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
         ) {
             Text(
                 text = label,
@@ -937,6 +999,7 @@ private fun SubTabItem(
                 ),
                 color = if (selected) Color.White else InkMutedBlue,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (showGreenDot) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -948,13 +1011,6 @@ private fun SubTabItem(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.72f)
-                .height(2.5.dp)
-                .clip(RoundedCornerShape(50))
-                .background(if (selected) BerryNeonBlue else Color.Transparent),
-        )
     }
 }
 
@@ -1576,67 +1632,6 @@ private fun DarkGroupRow(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BottomNavTab(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    badgeCount: Long,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tint = if (selected) BerryNeonBlue else InkMutedBlue
-    Column(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Box(contentAlignment = Alignment.TopEnd) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(24.dp),
-            )
-            if (badgeCount > 0L) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = 7.dp, y = (-5).dp)
-                        .widthIn(min = 17.dp)
-                        .height(17.dp)
-                        .clip(CircleShape)
-                        .background(BadgeRed)
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (badgeCount > 99) "99" else badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = Color.White,
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            ),
-            color = tint,
-            maxLines = 1,
-        )
     }
 }
 

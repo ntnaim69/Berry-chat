@@ -72,6 +72,9 @@ class CallSignalingRepository(private val db: FirebaseFirestore) {
         callType: String,
         offerSdp: String,
     ): Result<Unit> {
+        if (callerUid.isBlank() || calleeUid.isBlank() || callerUid == calleeUid) {
+            return Result.failure(Exception("Invalid call participants."))
+        }
         val path = "$COL_CALLS/$callId"
         return try {
             val now = FieldValue.serverTimestamp()
@@ -81,7 +84,7 @@ class CallSignalingRepository(private val db: FirebaseFirestore) {
                 "calleeUid" to calleeUid,
                 "callType" to if (callType == CallType.VIDEO) CallType.VIDEO else CallType.AUDIO,
                 "status" to CallStatus.RINGING,
-                "offer" to offerSdp.take(30_000),
+                "offer" to offerSdp.take(60_000),
                 "createdAt" to now,
                 "updatedAt" to now,
             )
@@ -101,7 +104,7 @@ class CallSignalingRepository(private val db: FirebaseFirestore) {
                 .update(
                     mapOf(
                         "status" to CallStatus.ACTIVE,
-                        "answer" to answerSdp.take(30_000),
+                        "answer" to answerSdp.take(60_000),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )
@@ -142,6 +145,8 @@ class CallSignalingRepository(private val db: FirebaseFirestore) {
         sdpMid: String,
         sdpMLineIndex: Int,
     ) {
+        val cleanMembers = memberUids.filter { it.isNotBlank() }.distinct().sorted()
+        if (candidate.isBlank() || cleanMembers.size != 2 || !cleanMembers.contains(senderUid)) return
         val sub = if (isCaller) SUB_OFFER else SUB_ANSWER
         val path = "$COL_CALLS/$callId/$sub"
         try {
@@ -149,7 +154,7 @@ class CallSignalingRepository(private val db: FirebaseFirestore) {
                 .collection(sub).document()
                 .set(
                     mapOf(
-                        "memberUids" to memberUids.sorted(),
+                        "memberUids" to cleanMembers,
                         "senderUid" to senderUid,
                         "candidate" to candidate.take(4000),
                         "sdpMid" to sdpMid.take(120),

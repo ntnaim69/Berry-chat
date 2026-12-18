@@ -63,7 +63,9 @@ import com.example.model.CallSession
 import com.example.model.CallStatus
 import com.example.model.PublicProfile
 import com.example.ui.components.BerryAvatar
+import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.formatDurationSec
+import com.example.ui.theme.BerryNeonCyan
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.webrtc.EglBase
 import org.webrtc.RendererCommon
@@ -120,7 +122,12 @@ fun CallScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF050C1B), Color(0xFF0C1E3E), Color(0xFF050C1B)),
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFF071B40),
+                        0.42f to Color(0xFF0C224A),
+                        0.78f to Color(0xFF06132E),
+                        1.0f to CallDarkBg,
+                    ),
                 ),
             )
             .testTag("call_screen"),
@@ -147,36 +154,61 @@ fun CallScreen(
                     ),
             )
         } else {
-            // Audio / Waiting centered avatar with pulsing halo
+            // Audio / Waiting centered avatar with double pulsing liquid-glass halo rings
             val transition = rememberInfiniteTransition(label = "callPulse")
-            val scale by transition.animateFloat(
+            val scaleOuter by transition.animateFloat(
                 initialValue = 1.0f,
-                targetValue = if (call.status == CallStatus.RINGING) 1.24f else 1.08f,
+                targetValue = if (call.status == CallStatus.RINGING) 1.32f else 1.12f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200),
+                    animation = tween(durationMillis = 1500),
                     repeatMode = RepeatMode.Reverse,
                 ),
-                label = "haloScale",
+                label = "outerHaloScale",
+            )
+            val scaleInner by transition.animateFloat(
+                initialValue = 0.98f,
+                targetValue = if (call.status == CallStatus.RINGING) 1.16f else 1.06f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1100),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "innerHaloScale",
             )
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(bottom = 80.dp),
+                    .padding(bottom = 84.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Box(
                         modifier = Modifier
-                            .size(144.dp)
-                            .scale(scale)
+                            .size(168.dp)
+                            .scale(scaleOuter)
                             .clip(CircleShape)
-                            .background(Color(0xFF0084FF).copy(alpha = 0.18f)),
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        BerryNeonCyan.copy(alpha = 0.16f),
+                                        Color(0xFF0084FF).copy(alpha = 0.06f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(144.dp)
+                            .scale(scaleInner)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0084FF).copy(alpha = 0.18f))
+                            .border(1.dp, BerryNeonCyan.copy(alpha = 0.35f), CircleShape),
                     )
                     Box(
                         modifier = Modifier
                             .size(124.dp)
                             .clip(CircleShape)
-                            .border(2.5.dp, Color(0xFF38BDF8).copy(alpha = 0.7f), CircleShape)
+                            .border(2.5.dp, Color(0xFF38BDF8).copy(alpha = 0.85f), CircleShape)
                             .padding(4.dp),
                     ) {
                         BerryAvatar(
@@ -284,9 +316,12 @@ fun CallScreen(
                     )
                 }
             } else {
-                Surface(
-                    color = Color(0xFF0D1B35).copy(alpha = 0.86f),
+                LiquidGlassSurface(
                     shape = RoundedCornerShape(36.dp),
+                    tintColor = Color(0xFF091A3A),
+                    tintAlpha = 0.74f,
+                    borderAlpha = 0.48f,
+                    elevation = 16.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(

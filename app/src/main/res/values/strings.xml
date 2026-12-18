@@ -25,6 +25,7 @@
     <string name="cd_new_chat">Start new chat</string>
     <string name="cd_attachments">Toggle attachments</string>
     <string name="cd_profile_cover">Profile cover art</string>
+    <string name="cd_edit_cover">Change profile cover background</string>
     <string name="cd_splash_art">Moonlit sky illustration</string>
     <string name="cd_copy_sha1">Copy SHA-1 fingerprint</string>
     <string name="cd_audio_call">Start audio call</string>

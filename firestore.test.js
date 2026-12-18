@@ -625,3 +625,130 @@ test("Friend requests, 24h notes, groups, calls, and AI messages enforce strict 
   await assertFails(bobDb.collection("users").doc(ALICE).collection("aiMessages").doc("ai_1").get());
 });
 
+test("Profile cover backgrounds validate presets/size and calls support long SDP + list queries", async () => {
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const eveDb = dbFor(EVE);
+  const ts = past(5000);
+
+  // Seed Alice profile for cover updates
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE).set({
+      uid: ALICE,
+      fullName: "Alice",
+      fullNameLower: "alice",
+      username: "alice.cover",
+      bio: "Testing covers",
+      online: true,
+      lastSeen: ts,
+      showOnlineStatus: true,
+      discoverable: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid cosmic preset
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      coverPreset: "AURORA",
+      updatedAt: past(2000),
+    })
+  );
+
+  // Valid custom cover image
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      coverPreset: "CUSTOM",
+      coverData: "a".repeat(12000),
+      updatedAt: past(1500),
+    })
+  );
+
+  // Switching back to preset deletes coverData cleanly
+  const firebaseCompat = require(
+    require.resolve("firebase/compat/app", { paths: [require.resolve("@firebase/rules-unit-testing")] })
+  ).default;
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      coverPreset: "OCEAN_GLOW",
+      coverData: firebaseCompat.firestore.FieldValue.delete(),
+      updatedAt: past(1200),
+    })
+  );
+
+  // Invalid cover preset rejected
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      coverPreset: "HACKED_THEME",
+      updatedAt: past(1000),
+    })
+  );
+
+  // Oversized custom cover rejected (> 220000)
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      coverPreset: "CUSTOM",
+      coverData: "a".repeat(220001),
+      updatedAt: past(900),
+    })
+  );
+
+  // Non-owner cannot change Alice's cover background
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(ALICE).update({
+      coverPreset: "ROSE_DUSK",
+      updatedAt: past(800),
+    })
+  );
+
+  // Full call signaling with realistic long SDP (>30k chars, <=60k)
+  const longSdp = "v=0\r\n" + "a=fmtp:111 minptime=10\r\n".repeat(1400);
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_long_sdp").set({
+      memberUids: [ALICE, BOB],
+      callerUid: ALICE,
+      calleeUid: BOB,
+      callType: "AUDIO",
+      status: "RINGING",
+      offer: longSdp,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // observeCalls list query for callee & caller succeeds; outsider fails
+  await assertSucceeds(bobDb.collection("calls").where("memberUids", "array-contains", BOB).get());
+  await assertSucceeds(aliceDb.collection("calls").where("memberUids", "array-contains", ALICE).get());
+  await assertFails(eveDb.collection("calls").where("memberUids", "array-contains", BOB).get());
+
+  // Callee answers with long SDP and adds candidate
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_long_sdp").update({
+      status: "ACTIVE",
+      answer: longSdp,
+      updatedAt: past(700),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_long_sdp").collection("answerCandidates").doc("ac_1").set({
+      memberUids: [ALICE, BOB],
+      senderUid: BOB,
+      candidate: "candidate:2 1 UDP 2122260223 192.0.2.1 54321 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_long_sdp").collection("answerCandidates")
+      .where("memberUids", "array-contains", ALICE).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_long_sdp").update({
+      status: "ENDED",
+      updatedAt: past(500),
+    })
+  );
+});
+
+

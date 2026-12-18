@@ -42,18 +42,25 @@ class NaimAiViewModel(
     private var lastPromptText: String = ""
     private var lastPromptImageUri: Uri? = null
 
-    fun sendPrompt(rawText: String, imageUri: Uri? = null) {
+    private var lastPromptSaved: Boolean = false
+
+    fun sendPrompt(rawText: String, imageUri: Uri? = null, saveUserMessage: Boolean = true) {
         if (_isGenerating.value) return
         val cleanText = rawText.trim()
         if (cleanText.isEmpty() && imageUri == null) return
 
         lastPromptText = cleanText
         lastPromptImageUri = imageUri
+        if (saveUserMessage) lastPromptSaved = false
         _errorMessage.value = null
         _streamingText.value = ""
         _isGenerating.value = true
 
-        val priorHistory = messages.value
+        val priorHistory = if (saveUserMessage) {
+            messages.value
+        } else {
+            messages.value.dropLast(1)
+        }
 
         viewModelScope.launch {
             var bitmapForModel: android.graphics.Bitmap? = null
@@ -66,14 +73,17 @@ class NaimAiViewModel(
                     imageThumbBase64 = decoded.second.takeIf { it.isNotEmpty() }
                 }
 
-                val savedUser = repository.saveMessage(
-                    uid = myUid,
-                    role = "user",
-                    text = cleanText.ifEmpty { "What's in this image?" },
-                    imageData = imageThumbBase64,
-                )
-                if (savedUser.isFailure) {
-                    throw savedUser.exceptionOrNull() ?: Exception("Could not send message.")
+                if (saveUserMessage) {
+                    val savedUser = repository.saveMessage(
+                        uid = myUid,
+                        role = "user",
+                        text = cleanText.ifEmpty { "What's in this image?" },
+                        imageData = imageThumbBase64,
+                    )
+                    if (savedUser.isFailure) {
+                        throw savedUser.exceptionOrNull() ?: Exception("Could not send message.")
+                    }
+                    lastPromptSaved = true
                 }
 
                 val reply = repository.streamReply(
@@ -95,7 +105,13 @@ class NaimAiViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _errorMessage.value = e.message?.take(220) ?: "Naim AI is temporarily unavailable. Please try again."
+                val raw = e.message.orEmpty()
+                _errorMessage.value = when {
+                    raw.contains("App Check", ignoreCase = true) ->
+                        "Security verification failed for Naim AI. Please update to the latest Berry Chat version and retry."
+                    raw.isNotBlank() -> raw.take(220)
+                    else -> "Naim AI is temporarily unavailable. Please try again."
+                }
             } finally {
                 bitmapForModel?.recycle()
                 _streamingText.value = ""
@@ -106,7 +122,7 @@ class NaimAiViewModel(
 
     fun retryLast() {
         if (lastPromptText.isNotEmpty() || lastPromptImageUri != null) {
-            sendPrompt(lastPromptText, lastPromptImageUri)
+            sendPrompt(lastPromptText, lastPromptImageUri, saveUserMessage = !lastPromptSaved)
         }
     }
 

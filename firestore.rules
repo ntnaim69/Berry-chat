@@ -76,6 +76,10 @@ service cloud.firestore {
       return val is string && val in ['DEFAULT', 'MIDNIGHT_STARS', 'OCEAN_DEPTH', 'AURORA', 'ROSE_DUSK', 'FOREST_MIST', 'WARM_SAND', 'AMOLED', 'CUSTOM'];
     }
 
+    function isValidCoverPreset(val) {
+      return val is string && val in ['DEFAULT', 'AURORA', 'OCEAN_GLOW', 'SUNSET_NEBULA', 'VIOLET_COSMOS', 'EMERALD_NIGHT', 'ROSE_DUSK', 'MIDNIGHT_GOLD', 'CUSTOM'];
+    }
+
     // --- Entity Validation Blueprints ---
     function isValidPublicProfile(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -84,6 +88,8 @@ service cloud.firestore {
              isValidHandle(data.username) &&
              data.bio is string && data.bio.size() <= 160 &&
              (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 120000)) &&
+             (!('coverPreset' in data) || isValidCoverPreset(data.coverPreset)) &&
+             (!('coverData' in data) || (data.coverData is string && data.coverData.size() <= 220000)) &&
              data.online is bool &&
              isValidPastOrNow(data.lastSeen) &&
              data.showOnlineStatus is bool &&
@@ -195,8 +201,8 @@ service cloud.firestore {
              data.callerUid != data.calleeUid &&
              data.callType is string && data.callType in ['AUDIO', 'VIDEO'] &&
              data.status is string && data.status in ['RINGING', 'ACTIVE', 'ENDED', 'DECLINED', 'MISSED'] &&
-             (!('offer' in data) || (data.offer is string && data.offer.size() <= 30000)) &&
-             (!('answer' in data) || (data.answer is string && data.answer.size() <= 30000)) &&
+             (!('offer' in data) || (data.offer is string && data.offer.size() <= 60000)) &&
+             (!('answer' in data) || (data.answer is string && data.answer.size() <= 60000)) &&
              isValidPastOrNow(data.createdAt) &&
              isValidPastOrNow(data.updatedAt);
     }
@@ -239,7 +245,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'fullName', 'fullNameLower', 'username', 'bio', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'coverPreset', 'coverData', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -249,7 +255,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          (isOwner(userId) &&
                           existing().get('banned', false) != true &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'coverPreset', 'coverData', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['discoverable', 'banned', 'banReason', 'bannedAt', 'updatedAt']))
                        );

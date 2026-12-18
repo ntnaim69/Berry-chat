@@ -22,6 +22,7 @@ import com.example.model.LoadState
 import com.example.model.MessageType
 import com.example.model.UserNote
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -133,6 +134,8 @@ class BerrySocialViewModel(
 
     private val dismissedCallIds = ConcurrentHashMap.newKeySet<String>()
     private var currentCallId: String? = null
+    private var callDocReady: Boolean = false
+    private val pendingLocalCandidates = mutableListOf<Triple<String, String, Int>>()
     private var callDocJob: Job? = null
     private var remoteCandJob: Job? = null
     private var callTimerJob: Job? = null
@@ -510,12 +513,14 @@ class BerrySocialViewModel(
     // --- WebRTC Call Actions ---
 
     fun startCall(partnerUid: String, callType: String) {
-        if (partnerUid == myUid || currentCallId != null) return
+        if (partnerUid.isBlank() || partnerUid == myUid || currentCallId != null) return
         val callId = CallSignalingRepository.generateCallId()
         val members = listOf(myUid, partnerUid).sorted()
         val isVideo = callType == com.example.model.CallType.VIDEO
 
         currentCallId = callId
+        callDocReady = false
+        synchronized(pendingLocalCandidates) { pendingLocalCandidates.clear() }
         val manager = WebRtcCallManager(appContext)
         _callManager.value = manager
         _callElapsedSec.value = 0
@@ -533,23 +538,26 @@ class BerrySocialViewModel(
             onOfferReady = { offerSdp ->
                 viewModelScope.launch {
                     val res = callRepo.createCall(callId, myUid, partnerUid, callType, offerSdp)
+                    if (currentCallId != callId) return@launch
                     if (res.isFailure) {
                         emit(res.exceptionOrNull()?.message ?: "Could not start call.")
                         cleanupCallLocally()
                     } else {
+                        callDocReady = true
+                        flushLocalCandidates(callId, isCaller = true, members = members)
                         watchCallLifecycle(callId, isCaller = true)
                     }
                 }
             },
             onIceCandidate = { cand, mid, idx ->
-                viewModelScope.launch {
-                    callRepo.addIceCandidate(callId, true, members, myUid, cand, mid, idx)
-                }
+                queueOrSendLocalCandidate(callId, isCaller = true, members = members, cand = cand, mid = mid, idx = idx)
             },
             onError = { err ->
                 viewModelScope.launch {
-                    emit(err)
-                    endActiveCall()
+                    if (currentCallId == callId) {
+                        emit(err)
+                        endActiveCall()
+                    }
                 }
             },
         )
@@ -564,6 +572,8 @@ class BerrySocialViewModel(
             return
         }
         currentCallId = call.id
+        callDocReady = false
+        synchronized(pendingLocalCandidates) { pendingLocalCandidates.clear() }
         val manager = WebRtcCallManager(appContext)
         _callManager.value = manager
         _callElapsedSec.value = 0
@@ -576,26 +586,70 @@ class BerrySocialViewModel(
             onAnswerReady = { answerSdp ->
                 viewModelScope.launch {
                     val res = callRepo.answerCall(call.id, answerSdp)
+                    if (currentCallId != call.id) return@launch
                     if (res.isFailure) {
                         emit(res.exceptionOrNull()?.message ?: "Could not answer call.")
                         cleanupCallLocally()
                     } else {
+                        callDocReady = true
+                        flushLocalCandidates(call.id, isCaller = false, members = call.memberUids)
                         startCallTimer()
                     }
                 }
             },
             onIceCandidate = { cand, mid, idx ->
-                viewModelScope.launch {
-                    callRepo.addIceCandidate(call.id, false, call.memberUids, myUid, cand, mid, idx)
-                }
+                queueOrSendLocalCandidate(call.id, isCaller = false, members = call.memberUids, cand = cand, mid = mid, idx = idx)
             },
             onError = { err ->
                 viewModelScope.launch {
-                    emit(err)
-                    endActiveCall()
+                    if (currentCallId == call.id) {
+                        emit(err)
+                        endActiveCall()
+                    }
                 }
             },
         )
+    }
+
+    private fun queueOrSendLocalCandidate(
+        callId: String,
+        isCaller: Boolean,
+        members: List<String>,
+        cand: String,
+        mid: String,
+        idx: Int,
+    ) {
+        if (currentCallId != callId) return
+        val shouldSendNow = synchronized(pendingLocalCandidates) {
+            if (callDocReady) {
+                true
+            } else {
+                if (pendingLocalCandidates.size < 64) {
+                    pendingLocalCandidates.add(Triple(cand, mid, idx))
+                }
+                false
+            }
+        }
+        if (shouldSendNow) {
+            viewModelScope.launch {
+                callRepo.addIceCandidate(callId, isCaller, members, myUid, cand, mid, idx)
+            }
+        }
+    }
+
+    private fun flushLocalCandidates(callId: String, isCaller: Boolean, members: List<String>) {
+        val buffered = synchronized(pendingLocalCandidates) {
+            val copy = pendingLocalCandidates.toList()
+            pendingLocalCandidates.clear()
+            copy
+        }
+        if (buffered.isEmpty()) return
+        viewModelScope.launch {
+            buffered.forEach { (cand, mid, idx) ->
+                if (currentCallId != callId) return@launch
+                callRepo.addIceCandidate(callId, isCaller, members, myUid, cand, mid, idx)
+            }
+        }
     }
 
     fun declineIncomingCall(call: CallSession) {
@@ -670,18 +724,27 @@ class BerrySocialViewModel(
         }
     }
 
-    private fun cleanupCallLocally() {
+    private fun cleanupCallLocally(releaseAsync: Boolean = true) {
         callDocJob?.cancel()
         callDocJob = null
         remoteCandJob?.cancel()
         remoteCandJob = null
         callTimerJob?.cancel()
         callTimerJob = null
-        _callManager.value?.release()
+        callDocReady = false
+        synchronized(pendingLocalCandidates) { pendingLocalCandidates.clear() }
+        val mgr = _callManager.value
         _callManager.value = null
         currentCallId = null
         _activeCall.value = null
         _callElapsedSec.value = 0
+        if (mgr != null) {
+            if (releaseAsync) {
+                viewModelScope.launch(Dispatchers.Default) { mgr.release() }
+            } else {
+                mgr.release()
+            }
+        }
     }
 
     fun toggleMute() = _callManager.value?.toggleMute()
@@ -690,7 +753,7 @@ class BerrySocialViewModel(
     fun switchCamera() = _callManager.value?.switchCamera()
 
     override fun onCleared() {
-        cleanupCallLocally()
+        cleanupCallLocally(releaseAsync = false)
         super.onCleared()
     }
 

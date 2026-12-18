@@ -15,6 +15,8 @@ data class PublicProfile(
     val username: String = "",
     val bio: String = "",
     val photoData: String? = null,
+    val coverPreset: String? = null,
+    val coverData: String? = null,
     val online: Boolean = false,
     val lastSeen: Timestamp? = null,
     val showOnlineStatus: Boolean = true,

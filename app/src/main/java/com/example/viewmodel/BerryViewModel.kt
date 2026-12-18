@@ -353,6 +353,24 @@ class BerryViewModel(
         }
     }
 
+    fun updateCoverBackground(
+        coverPreset: String,
+        coverData: String?,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateCoverBackground(myUid, coverPreset, coverData)
+            _isBusy.value = false
+            res.onSuccess {
+                emitMessage("Background updated")
+                onDone()
+            }.onFailure {
+                emitMessage(it.message ?: "Could not update background.")
+            }
+        }
+    }
+
     fun setPresence(online: Boolean) {
         val profile = (myProfileState.value as? LoadState.Success)?.data ?: return
         if (profile.banned) return

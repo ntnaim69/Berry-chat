@@ -253,6 +253,32 @@ class BerryRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateCoverBackground(
+        uid: String,
+        coverPreset: String,
+        coverData: String?,
+    ): Result<Unit> {
+        val path = "$COL_PUBLIC/$uid"
+        return try {
+            val cleanPreset = coverPreset.trim().ifBlank { "DEFAULT" }
+            val updates = mutableMapOf<String, Any>(
+                "coverPreset" to cleanPreset,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (cleanPreset == "CUSTOM" && !coverData.isNullOrBlank()) {
+                updates["coverData"] = coverData.trim().take(220_000)
+            } else {
+                updates["coverData"] = FieldValue.delete()
+            }
+            db.collection(COL_PUBLIC).document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
     suspend fun updatePresence(uid: String, online: Boolean) {
         val path = "$COL_PUBLIC/$uid"
         try {
@@ -816,6 +842,8 @@ class BerryRepository(private val db: FirebaseFirestore) {
         username = getString("username").orEmpty(),
         bio = getString("bio").orEmpty(),
         photoData = getString("photoData"),
+        coverPreset = getString("coverPreset"),
+        coverData = getString("coverData"),
         online = getBoolean("online") ?: false,
         lastSeen = getTimestamp("lastSeen", ServerTimestampBehavior.ESTIMATE),
         showOnlineStatus = getBoolean("showOnlineStatus") ?: true,
