@@ -159,6 +159,10 @@
           <strong class="stat-value warn" id="statHiddenUsers">–</strong>
         </article>
         <article class="stat-card">
+          <span class="stat-label">Banned</span>
+          <strong class="stat-value danger" id="statBannedUsers">–</strong>
+        </article>
+        <article class="stat-card">
           <span class="stat-label">APK Link</span>
           <strong class="stat-value" id="statApkStatus">–</strong>
         </article>
@@ -258,6 +262,7 @@
             <option value="online">Online only</option>
             <option value="visible">Visible only</option>
             <option value="hidden">Hidden only</option>
+            <option value="banned">Banned only</option>
           </select>
         </div>
 
@@ -266,6 +271,23 @@
       </section>
     </section>
   </main>
+
+  <div class="modal-backdrop hidden" id="banModal" role="dialog" aria-modal="true" aria-labelledby="banModalTitle">
+    <div class="modal-card stack">
+      <div>
+        <h3 id="banModalTitle">Ban User</h3>
+        <p class="muted" id="banModalSubtitle"></p>
+      </div>
+      <div class="field">
+        <label for="banReasonInput">Reason (optional, max 200 chars)</label>
+        <textarea id="banReasonInput" rows="3" maxlength="200" placeholder="Enter a reason shown to the suspended user…"></textarea>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="banModalCancel">Cancel</button>
+        <button type="button" class="btn btn-danger btn-sm" id="banModalConfirm">Ban User</button>
+      </div>
+    </div>
+  </div>
 
   <footer class="footer">
     <p>Berry Chat Admin Portal • Secured by Firebase Authentication &amp; Firestore Rules</p>

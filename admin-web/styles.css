@@ -282,7 +282,7 @@ h2 {
 /* Stats */
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
 }
 
@@ -321,6 +321,10 @@ h2 {
 
 .stat-value.warn {
   color: var(--warn);
+}
+
+.stat-value.danger {
+  color: var(--danger);
 }
 
 /* Tabs */
@@ -491,6 +495,13 @@ select:focus {
   color: #ff8fa3;
 }
 
+.btn-danger {
+  background: linear-gradient(135deg, #f43f5e, #be123c);
+  color: #ffffff;
+  border-color: rgba(244, 63, 94, 0.6);
+  box-shadow: 0 8px 20px rgba(244, 63, 94, 0.32);
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-end;
@@ -632,10 +643,17 @@ select:focus {
   color: var(--text-muted);
 }
 
+.user-ban-reason {
+  font-size: 0.76rem;
+  color: #fda4af;
+  margin-top: 2px;
+}
+
 .user-row-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .status-chip {
@@ -655,6 +673,42 @@ select:focus {
   background: rgba(245, 158, 11, 0.16);
   color: #fde68a;
   border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.status-chip.banned {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(3, 8, 20, 0.74);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+
+.modal-backdrop.hidden {
+  display: none;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 22px);
+  padding: 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.modal-card h3 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
 }
 
 .empty-state {

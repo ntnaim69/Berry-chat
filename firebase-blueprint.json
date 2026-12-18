@@ -15,6 +15,9 @@
         "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity." },
         "showOnlineStatus": { "type": "boolean", "description": "Privacy toggle controlling visible online status." },
         "discoverable": { "type": "boolean", "description": "Privacy toggle controlling appearance in user search." },
+        "banned": { "type": "boolean", "description": "Optional admin-only suspension flag enforced by Firestore rules." },
+        "banReason": { "type": "string", "description": "Optional admin-only suspension reason (max 200 chars)." },
+        "bannedAt": { "type": "string", "format": "date-time", "description": "Optional admin-only timestamp when the account was banned." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last profile update." }
       },
@@ -38,6 +41,18 @@
       },
       "required": ["uid", "email", "notifyMessages", "readReceipts", "darkMode", "rememberSession", "blockedUids", "createdAt", "updatedAt"]
     },
+    "AiMessage": {
+      "title": "AiMessage",
+      "description": "Owner-only persisted turn in a user's Naim AI conversation.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "model"], "description": "Author role in Gemini chat history." },
+        "text": { "type": "string", "description": "Message text content (max 16000 chars)." },
+        "imageData": { "type": "string", "description": "Optional compact Base64 JPEG attachment thumbnail (max 200000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." }
+      },
+      "required": ["role", "text", "createdAt"]
+    },
     "UsernameClaim": {
       "title": "UsernameClaim",
       "description": "Unique lowercase username reservation mapped to an owner UID.",
@@ -55,12 +70,16 @@
       "properties": {
         "memberUids": { "type": "array", "description": "Exactly two participant UIDs sorted lexicographically." },
         "lastMessageText": { "type": "string", "description": "Preview text of the latest message (0-400 chars)." },
-        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "FILE", "DELETED"], "description": "Type of latest message." },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "VOICE", "FILE", "DELETED", "CALL"], "description": "Type of latest message." },
         "lastSenderUid": { "type": "string", "description": "UID of the sender of the latest message." },
         "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest message." },
         "unreadBy": { "type": "object", "description": "Map of participant UID to integer unread count." },
         "typingBy": { "type": "object", "description": "Map of participant UID to boolean typing indicator." },
         "blockedBy": { "type": "object", "description": "Optional map of participant UID to boolean thread block flag." },
+        "themeId": { "type": "string", "enum": ["CLASSIC", "VIOLET", "ROSE", "EMERALD", "SUNSET", "OCEAN", "CRIMSON", "MIDNIGHT"], "description": "Optional bubble color theme preset." },
+        "wallpaperId": { "type": "string", "enum": ["DEFAULT", "MIDNIGHT_STARS", "OCEAN_DEPTH", "AURORA", "ROSE_DUSK", "FOREST_MIST", "WARM_SAND", "AMOLED", "CUSTOM"], "description": "Optional chat wallpaper preset." },
+        "wallpaperData": { "type": "string", "description": "Optional Base64 JPEG custom chat wallpaper (max 260000 chars)." },
+        "nicknames": { "type": "object", "description": "Optional map of participant UID to custom display nickname (max 2 entries)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
       },
@@ -68,32 +87,128 @@
     },
     "Message": {
       "title": "Message",
-      "description": "Real-time private message inside a one-to-one conversation with denormalized memberUids.",
+      "description": "Real-time message inside a 1-to-1 conversation or group chat with denormalized memberUids.",
       "type": "object",
       "properties": {
-        "conversationId": { "type": "string", "description": "Parent conversation document ID." },
-        "memberUids": { "type": "array", "description": "Denormalized pair of participant UIDs for flat rule evaluation." },
+        "conversationId": { "type": "string", "description": "Parent conversation or group document ID." },
+        "memberUids": { "type": "array", "description": "Denormalized participant UIDs for flat rule evaluation." },
         "senderUid": { "type": "string", "description": "Authenticated author UID." },
-        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VOICE", "FILE"], "description": "Message payload type." },
+        "senderName": { "type": "string", "description": "Optional cached sender display name for group chats (max 60 chars)." },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "VOICE", "FILE"], "description": "Message payload type." },
         "text": { "type": "string", "description": "Message text content or caption (0-2000 chars)." },
-        "mediaData": { "type": "string", "description": "Optional compact Base64 payload for image, voice, or small file (max 380000 chars)." },
+        "mediaData": { "type": "string", "description": "Optional compact Base64 payload for image, voice, inline video, or small file (max 380000 chars)." },
         "mediaMime": { "type": "string", "description": "Optional MIME type of attached media." },
-        "fileName": { "type": "string", "description": "Optional filename for shared file." },
-        "fileSizeBytes": { "type": "integer", "description": "Optional decoded byte length of attachment (0-500000)." },
+        "fileName": { "type": "string", "description": "Optional filename for shared file or video." },
+        "fileSizeBytes": { "type": "integer", "description": "Optional decoded byte length of attachment (0-3500000)." },
         "voiceDurationSec": { "type": "integer", "description": "Optional duration in seconds for voice notes (0-60)." },
+        "thumbData": { "type": "string", "description": "Optional Base64 JPEG thumbnail for video messages (max 60000 chars)." },
+        "videoDurationSec": { "type": "integer", "description": "Optional duration in seconds for video messages (0-600)." },
+        "chunkCount": { "type": "integer", "description": "Optional number of ordered Base64 chunks stored under chunks/ (0-16)." },
         "replyToId": { "type": "string", "description": "Optional referenced message ID." },
         "replyToText": { "type": "string", "description": "Optional snippet of replied message." },
         "replyToSender": { "type": "string", "description": "Optional display name of replied message sender." },
         "forwarded": { "type": "boolean", "description": "True if message was forwarded." },
         "edited": { "type": "boolean", "description": "True if sender edited the text." },
         "deleted": { "type": "boolean", "description": "True if sender unsent the message." },
-        "reactions": { "type": "object", "description": "Map of UID to reaction emoji (max 4 entries)." },
-        "deliveredTo": { "type": "array", "description": "UIDs that have received the message (max 2)." },
-        "seenBy": { "type": "array", "description": "UIDs that have seen the message (max 2)." },
+        "reactions": { "type": "object", "description": "Map of UID to reaction emoji." },
+        "deliveredTo": { "type": "array", "description": "UIDs that have received the message." },
+        "seenBy": { "type": "array", "description": "UIDs that have seen the message." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
       },
       "required": ["conversationId", "memberUids", "senderUid", "messageType", "text", "forwarded", "edited", "deleted", "reactions", "deliveredTo", "seenBy", "createdAt", "updatedAt"]
+    },
+    "MessageChunk": {
+      "title": "MessageChunk",
+      "description": "Ordered Base64 payload chunk for a video message with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Denormalized participant UIDs allowed to read the chunk." },
+        "senderUid": { "type": "string", "description": "Sender UID matching the parent message author." },
+        "index": { "type": "integer", "description": "Zero-based chunk order index (0-15)." },
+        "data": { "type": "string", "description": "Base64 payload slice (max 320000 chars)." }
+      },
+      "required": ["memberUids", "senderUid", "index", "data"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request or accepted friendship between two users keyed by deterministic pairId.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Exactly two participant UIDs sorted lexicographically." },
+        "fromUid": { "type": "string", "description": "UID of the user who sent the friend request." },
+        "toUid": { "type": "string", "description": "UID of the recipient who can accept." },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED"], "description": "Current relationship state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["memberUids", "fromUid", "toUid", "status", "createdAt", "updatedAt"]
+    },
+    "UserNote": {
+      "title": "UserNote",
+      "description": "Short 24-hour status note displayed above a user's avatar, keyed by userId.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Author Firebase Auth UID matching the document ID." },
+        "text": { "type": "string", "description": "Short note text (1-60 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last note update." }
+      },
+      "required": ["uid", "text", "createdAt", "updatedAt"]
+    },
+    "GroupChat": {
+      "title": "GroupChat",
+      "description": "Multi-member group chat room (up to 30 members).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Group name (1-60 chars)." },
+        "photoData": { "type": "string", "description": "Optional Base64 JPEG group avatar (max 120000 chars)." },
+        "creatorUid": { "type": "string", "description": "Immutable UID of the group creator." },
+        "memberUids": { "type": "array", "description": "Current group member UIDs (1-30)." },
+        "lastMessageText": { "type": "string", "description": "Preview of the latest group message (0-400 chars)." },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "VOICE", "FILE", "DELETED", "CALL"], "description": "Type of latest message." },
+        "lastSenderUid": { "type": "string", "description": "UID of the sender of the latest message." },
+        "lastSenderName": { "type": "string", "description": "Optional cached display name of latest sender." },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest message." },
+        "unreadBy": { "type": "object", "description": "Map of member UID to unread count." },
+        "themeId": { "type": "string", "enum": ["CLASSIC", "VIOLET", "ROSE", "EMERALD", "SUNSET", "OCEAN", "CRIMSON", "MIDNIGHT"], "description": "Optional bubble color theme preset." },
+        "wallpaperId": { "type": "string", "enum": ["DEFAULT", "MIDNIGHT_STARS", "OCEAN_DEPTH", "AURORA", "ROSE_DUSK", "FOREST_MIST", "WARM_SAND", "AMOLED", "CUSTOM"], "description": "Optional wallpaper preset." },
+        "wallpaperData": { "type": "string", "description": "Optional Base64 JPEG custom wallpaper (max 260000 chars)." },
+        "nicknames": { "type": "object", "description": "Optional map of member UID to custom nickname." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["name", "creatorUid", "memberUids", "lastMessageText", "lastMessageType", "lastSenderUid", "lastMessageAt", "unreadBy", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "WebRTC 1-to-1 audio/video call signaling document.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Exactly two participant UIDs sorted lexicographically." },
+        "callerUid": { "type": "string", "description": "UID of the user initiating the call." },
+        "calleeUid": { "type": "string", "description": "UID of the user receiving the call." },
+        "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"], "description": "Call media type." },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED", "DECLINED", "MISSED"], "description": "Signaling lifecycle status." },
+        "offer": { "type": "string", "description": "Optional SDP offer string (max 30000 chars)." },
+        "answer": { "type": "string", "description": "Optional SDP answer string (max 30000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["memberUids", "callerUid", "calleeUid", "callType", "status", "createdAt", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "Trickle ICE candidate document under a call session.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "description": "Denormalized pair of call participant UIDs." },
+        "senderUid": { "type": "string", "description": "UID of the participant who produced this candidate." },
+        "candidate": { "type": "string", "description": "ICE candidate SDP attribute string (1-4000 chars)." },
+        "sdpMid": { "type": "string", "description": "Media stream identification tag." },
+        "sdpMLineIndex": { "type": "integer", "description": "Media description line index (0-32)." }
+      },
+      "required": ["memberUids", "senderUid", "candidate", "sdpMid", "sdpMLineIndex"]
     },
     "AppConfig": {
       "title": "AppConfig",
@@ -125,6 +240,10 @@
       "schema": { "$ref": "#/entities/PrivateUser" },
       "description": "Owner-only private user PII and account settings."
     },
+    "/users/{userId}/aiMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiMessage" },
+      "description": "Owner-only private Naim AI conversation turns."
+    },
     "/usernames/{handle}": {
       "schema": { "$ref": "#/entities/UsernameClaim" },
       "description": "Unique username handle reservations."
@@ -136,6 +255,42 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Private messages scoped to a 1-to-1 conversation."
+    },
+    "/conversations/{conversationId}/messages/{messageId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MessageChunk" },
+      "description": "Ordered Base64 chunks for a 1-to-1 video message."
+    },
+    "/friendRequests/{pairId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests and friendships keyed by deterministic pairId."
+    },
+    "/notes/{userId}": {
+      "schema": { "$ref": "#/entities/UserNote" },
+      "description": "24-hour user status notes keyed by userId."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupChat" },
+      "description": "Multi-member group chat rooms."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages scoped to a group chat."
+    },
+    "/groups/{groupId}/messages/{messageId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MessageChunk" },
+      "description": "Ordered Base64 chunks for a group video message."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "WebRTC 1-to-1 call signaling sessions."
+    },
+    "/calls/{callId}/offerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Caller ICE candidates for a WebRTC call."
+    },
+    "/calls/{callId}/answerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Callee ICE candidates for a WebRTC call."
     },
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },

@@ -81,9 +81,6 @@ class BerryViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private val _adminUsersState = MutableStateFlow<LoadState<List<PublicProfile>>>(LoadState.Loading)
-    val adminUsersState: StateFlow<LoadState<List<PublicProfile>>> = _adminUsersState.asStateFlow()
-
     val appConfig: StateFlow<AppConfig> = repository.observeAppConfig()
         .catch { e ->
             if (e is CancellationException && e.cause == null) throw e
@@ -256,47 +253,6 @@ class BerryViewModel(
         _snackbar.tryEmit(text)
     }
 
-    fun refreshAdminUsers() {
-        viewModelScope.launch {
-            _adminUsersState.value = LoadState.Loading
-            repository.adminLoadAllProfiles()
-                .onSuccess { list ->
-                    _adminUsersState.value = LoadState.Success(list)
-                    _profileCache.update { it + list.associateBy { p -> p.uid } }
-                }
-                .onFailure { err ->
-                    _adminUsersState.value = LoadState.Error(err.message ?: "Unable to load users.")
-                }
-        }
-    }
-
-    fun saveAppConfig(config: AppConfig) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            val res = repository.saveAppConfig(myUid, config)
-            _isBusy.value = false
-            res.onSuccess { emitMessage("Settings saved to cloud") }
-                .onFailure { emitMessage(it.message ?: "Failed to save settings.") }
-        }
-    }
-
-    fun adminSetUserDiscoverable(targetUid: String, discoverable: Boolean) {
-        viewModelScope.launch {
-            repository.adminSetUserDiscoverable(targetUid, discoverable)
-                .onSuccess {
-                    _adminUsersState.update { state ->
-                        if (state is LoadState.Success) {
-                            LoadState.Success(
-                                state.data.map { if (it.uid == targetUid) it.copy(discoverable = discoverable) else it },
-                            )
-                        } else state
-                    }
-                    emitMessage(if (discoverable) "User visible in search" else "User hidden from search")
-                }
-                .onFailure { emitMessage(it.message ?: "Failed to update user.") }
-        }
-    }
-
     fun ensureProfileObserved(uid: String) {
         if (uid.isBlank() || uid == myUid || profileListeners.containsKey(uid)) return
         profileListeners[uid] = viewModelScope.launch {
@@ -398,7 +354,8 @@ class BerryViewModel(
     }
 
     fun setPresence(online: Boolean) {
-        if ((myProfileState.value as? LoadState.Success)?.data == null) return
+        val profile = (myProfileState.value as? LoadState.Success)?.data ?: return
+        if (profile.banned) return
         viewModelScope.launch {
             repository.updatePresence(myUid, online)
         }

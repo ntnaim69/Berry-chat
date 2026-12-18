@@ -27,4 +27,24 @@
     <string name="cd_profile_cover">Profile cover art</string>
     <string name="cd_splash_art">Moonlit sky illustration</string>
     <string name="cd_copy_sha1">Copy SHA-1 fingerprint</string>
+    <string name="cd_audio_call">Start audio call</string>
+    <string name="cd_video_call">Start video call</string>
+    <string name="cd_attach_video">Share video</string>
+    <string name="cd_play_video">Play video</string>
+    <string name="cd_customize_chat">Customize chat theme, background, and nicknames</string>
+    <string name="cd_naim_ai">Open Naim AI assistant</string>
+    <string name="cd_leave_note">Leave or edit your 24-hour note</string>
+    <string name="cd_create_group">Create group chat</string>
+    <string name="cd_group_info">Open group info</string>
+    <string name="cd_add_member">Add group member</string>
+    <string name="cd_add_friend">Add friend</string>
+    <string name="cd_accept_friend">Accept friend request</string>
+    <string name="cd_decline_friend">Decline friend request</string>
+    <string name="cd_mute_mic">Toggle microphone mute</string>
+    <string name="cd_toggle_speaker">Toggle speakerphone</string>
+    <string name="cd_toggle_camera">Toggle camera</string>
+    <string name="cd_switch_camera">Switch front and rear camera</string>
+    <string name="cd_end_call">End call</string>
+    <string name="cd_answer_call">Answer call</string>
+    <string name="cd_clear_ai_chat">Clear Naim AI conversation</string>
 </resources>

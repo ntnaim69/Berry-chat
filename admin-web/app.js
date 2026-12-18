@@ -11,6 +11,7 @@ import {
 import {
   getFirestore,
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -54,6 +55,7 @@ const state = {
   usingInjectedConfig: false,
   toastTimer: null,
   unsubAuth: null,
+  pendingBanUser: null,
 };
 
 function showView(viewId) {
@@ -441,9 +443,11 @@ function updateUserStats() {
   const total = state.users.length;
   const online = state.users.filter((u) => u.online === true).length;
   const hidden = state.users.filter((u) => u.discoverable === false).length;
+  const banned = state.users.filter((u) => u.banned === true).length;
   $("statTotalUsers").textContent = String(total);
   $("statOnlineUsers").textContent = String(online);
   $("statHiddenUsers").textContent = String(hidden);
+  $("statBannedUsers").textContent = String(banned);
 }
 
 function resolveSafePhotoSrc(photoData) {
@@ -505,6 +509,7 @@ function renderUsers() {
     if (filter === "online" && u.online !== true) return false;
     if (filter === "visible" && u.discoverable !== true) return false;
     if (filter === "hidden" && u.discoverable !== false) return false;
+    if (filter === "banned" && u.banned !== true) return false;
     if (!term) return true;
     const name = String(u.fullName || "").toLowerCase();
     const handle = String(u.username || "").toLowerCase();
@@ -550,11 +555,26 @@ function renderUsers() {
       : lastSeen ? `Last seen ${lastSeen}` : "Offline";
     meta.appendChild(statusLine);
 
+    const isBanned = user.banned === true;
+    if (isBanned && typeof user.banReason === "string" && user.banReason.trim()) {
+      const reasonEl = document.createElement("div");
+      reasonEl.className = "user-ban-reason";
+      reasonEl.textContent = `Reason: ${user.banReason.trim()}`;
+      meta.appendChild(reasonEl);
+    }
+
     main.appendChild(meta);
     row.appendChild(main);
 
     const actions = document.createElement("div");
     actions.className = "user-row-actions";
+
+    if (isBanned) {
+      const bannedChip = document.createElement("span");
+      bannedChip.className = "status-chip banned";
+      bannedChip.textContent = "Banned";
+      actions.appendChild(bannedChip);
+    }
 
     const isVisible = user.discoverable !== false;
     const chip = document.createElement("span");
@@ -569,8 +589,88 @@ function renderUsers() {
     toggleBtn.addEventListener("click", () => toggleUserDiscoverable(user, toggleBtn));
     actions.appendChild(toggleBtn);
 
+    if (user.id !== state.user?.uid) {
+      const banBtn = document.createElement("button");
+      banBtn.type = "button";
+      banBtn.className = isBanned ? "btn btn-ghost btn-sm" : "btn btn-danger-soft btn-sm";
+      banBtn.textContent = isBanned ? "Unban" : "Ban";
+      banBtn.addEventListener("click", () => {
+        if (isBanned) {
+          updateUserBanStatus(user, false, "", banBtn);
+        } else {
+          openBanModal(user);
+        }
+      });
+      actions.appendChild(banBtn);
+    }
+
     row.appendChild(actions);
     container.appendChild(row);
+  }
+}
+
+function openBanModal(user) {
+  state.pendingBanUser = user;
+  const label = user.username ? `${user.fullName || "User"} (@${user.username})` : (user.fullName || user.id);
+  $("banModalTitle").textContent = "Ban User";
+  $("banModalSubtitle").textContent = `${label} will be blocked from reading or sending messages until unbanned.`;
+  $("banReasonInput").value = "";
+  $("banModal").classList.remove("hidden");
+  $("banReasonInput").focus();
+}
+
+function closeBanModal() {
+  state.pendingBanUser = null;
+  $("banModal").classList.add("hidden");
+  $("banReasonInput").value = "";
+  const confirmBtn = $("banModalConfirm");
+  confirmBtn.disabled = false;
+  confirmBtn.textContent = "Ban User";
+}
+
+async function updateUserBanStatus(user, banned, reason, button) {
+  if (banned && user.id === state.user?.uid) {
+    showToast("You cannot ban your own admin account.", true);
+    return;
+  }
+  const prevLabel = button ? button.textContent : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = banned ? "Banning…" : "Unbanning…";
+  }
+  const cleanReason = banned ? String(reason || "").trim().slice(0, 200) : "";
+  try {
+    const ref = doc(state.db, "publicProfiles", user.id);
+    const payload = banned
+      ? {
+          banned: true,
+          bannedAt: serverTimestamp(),
+          banReason: cleanReason ? cleanReason : deleteField(),
+          updatedAt: serverTimestamp(),
+        }
+      : {
+          banned: false,
+          banReason: deleteField(),
+          bannedAt: deleteField(),
+          updatedAt: serverTimestamp(),
+        };
+    await updateDoc(ref, payload);
+    user.banned = banned;
+    if (cleanReason) {
+      user.banReason = cleanReason;
+    } else {
+      delete user.banReason;
+    }
+    if (banned) closeBanModal();
+    updateUserStats();
+    renderUsers();
+    showToast(`${user.fullName || "User"} has been ${banned ? "banned" : "unbanned"}.`);
+  } catch (err) {
+    showToast(err?.message || "Failed to update ban status.", true);
+    if (button) {
+      button.disabled = false;
+      button.textContent = prevLabel;
+    }
   }
 }
 
@@ -646,6 +746,14 @@ function setupEventListeners() {
   $("btnRefreshUsers").addEventListener("click", loadUsers);
   $("userSearchInput").addEventListener("input", renderUsers);
   $("userFilterSelect").addEventListener("change", renderUsers);
+  $("banModalCancel").addEventListener("click", closeBanModal);
+  $("banModal").addEventListener("click", (e) => {
+    if (e.target === $("banModal")) closeBanModal();
+  });
+  $("banModalConfirm").addEventListener("click", () => {
+    if (!state.pendingBanUser) return;
+    updateUserBanStatus(state.pendingBanUser, true, $("banReasonInput").value, $("banModalConfirm"));
+  });
 
   for (const tab of document.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => {

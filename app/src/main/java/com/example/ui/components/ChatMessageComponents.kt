@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -104,6 +106,11 @@ fun MessageBubbleRow(
     onFileSave: () -> Unit,
     onReactionClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    senderName: String? = null,
+    outgoingStart: Color? = null,
+    outgoingEnd: Color? = null,
+    isLoadingVideo: Boolean = false,
+    onVideoClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val berry = BerryTheme.colors
@@ -148,6 +155,16 @@ fun MessageBubbleRow(
             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
             modifier = Modifier.widthIn(max = 290.dp),
         ) {
+            if (!isMine && !senderName.isNullOrBlank()) {
+                Text(
+                    text = senderName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+                )
+            }
             if (message.forwarded && !message.deleted) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -185,12 +202,18 @@ fun MessageBubbleRow(
                 Box {
                     val contentColor = if (isMine) berry.onBubbleOutgoing else berry.onBubbleIncoming
                     val secondaryInk = contentColor.copy(alpha = 0.78f)
+                    val isMediaTile = message.messageType == MessageType.IMAGE || message.messageType == MessageType.VIDEO
                     val bubbleModifier = Modifier
                         .clip(bubbleShape)
                         .then(
                             if (isMine) {
                                 Modifier.background(
-                                    Brush.linearGradient(listOf(berry.bubbleOutgoingStart, berry.bubbleOutgoingEnd)),
+                                    Brush.linearGradient(
+                                        listOf(
+                                            outgoingStart ?: berry.bubbleOutgoingStart,
+                                            outgoingEnd ?: berry.bubbleOutgoingEnd,
+                                        ),
+                                    ),
                                 )
                             } else {
                                 Modifier.background(berry.bubbleIncoming)
@@ -200,8 +223,8 @@ fun MessageBubbleRow(
 
                     Column(
                         modifier = bubbleModifier.padding(
-                            horizontal = if (message.messageType == MessageType.IMAGE) 6.dp else 13.dp,
-                            vertical = if (message.messageType == MessageType.IMAGE) 6.dp else 9.dp,
+                            horizontal = if (isMediaTile) 6.dp else 13.dp,
+                            vertical = if (isMediaTile) 6.dp else 9.dp,
                         ),
                     ) {
                         // Reply-to quote preview
@@ -259,6 +282,90 @@ fun MessageBubbleRow(
                                     )
                                 } else {
                                     Text("Photo unavailable", color = secondaryInk, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (message.text.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = message.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp),
+                                    )
+                                }
+                            }
+
+                            MessageType.VIDEO -> {
+                                val thumb = remember(message.thumbData) { decodeBase64ImageBitmap(message.thumbData) }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 240.dp, height = 170.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF0A1428))
+                                        .clickable(enabled = onVideoClick != null && !isLoadingVideo) {
+                                            onVideoClick?.invoke()
+                                        }
+                                        .testTag("video_play_${message.id}"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = "Shared video thumbnail",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.22f)),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Videocam,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(44.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.58f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isLoadingVideo) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(24.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = Color.White,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = stringResource(R.string.cd_play_video),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp),
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(8.dp),
+                                    ) {
+                                        Text(
+                                            text = formatDurationSec(message.videoDurationSec ?: 1),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
                                 }
                                 if (message.text.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -386,7 +493,7 @@ fun MessageBubbleRow(
                             horizontalArrangement = Arrangement.End,
                             modifier = Modifier
                                 .align(Alignment.End)
-                                .padding(horizontal = if (message.messageType == MessageType.IMAGE) 4.dp else 0.dp),
+                                .padding(horizontal = if (isMediaTile) 4.dp else 0.dp),
                         ) {
                             if (message.edited) {
                                 Text(

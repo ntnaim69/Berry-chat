@@ -332,7 +332,8 @@ fun formatFileSize(bytes: Long?): String {
     val b = (bytes ?: 0L).coerceAtLeast(0L)
     return when {
         b < 1024L -> "$b B"
-        else -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+        b < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+        else -> String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0))
     }
 }
 

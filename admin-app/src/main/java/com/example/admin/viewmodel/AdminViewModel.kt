@@ -100,6 +100,32 @@ class AdminViewModel(
         }
     }
 
+    fun setUserBanned(uid: String, banned: Boolean, reason: String?) {
+        if (uid == adminUid && banned) {
+            emitMessage("You cannot ban your own admin account.")
+            return
+        }
+        if (_updatingUserIds.value.contains(uid)) return
+        val cleanReason = if (banned) reason?.trim()?.take(200)?.ifEmpty { null } else null
+        viewModelScope.launch {
+            _updatingUserIds.value = _updatingUserIds.value + uid
+            repository.setUserBanned(uid, banned, cleanReason)
+                .onSuccess {
+                    val current = (_usersState.value as? LoadState.Success)?.data
+                    if (current != null) {
+                        _usersState.value = LoadState.Success(
+                            current.map {
+                                if (it.uid == uid) it.copy(banned = banned, banReason = cleanReason) else it
+                            },
+                        )
+                    }
+                    emitMessage(if (banned) "User has been banned." else "User has been unbanned.")
+                }
+                .onFailure { emitMessage(it.message ?: "Could not update ban status.") }
+            _updatingUserIds.value = _updatingUserIds.value - uid
+        }
+    }
+
     fun signOut(context: Context) {
         viewModelScope.launch {
             AdminGoogleAuthHelper.signOutGoogle(context)

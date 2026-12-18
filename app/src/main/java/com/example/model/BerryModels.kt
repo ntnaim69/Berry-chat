@@ -19,6 +19,9 @@ data class PublicProfile(
     val lastSeen: Timestamp? = null,
     val showOnlineStatus: Boolean = true,
     val discoverable: Boolean = true,
+    val banned: Boolean = false,
+    val banReason: String? = null,
+    val bannedAt: Timestamp? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
 )
@@ -51,6 +54,10 @@ data class Conversation(
     val unreadBy: Map<String, Long> = emptyMap(),
     val typingBy: Map<String, Boolean> = emptyMap(),
     val blockedBy: Map<String, Boolean> = emptyMap(),
+    val themeId: String = ChatThemeId.CLASSIC,
+    val wallpaperId: String = ChatWallpaperId.DEFAULT,
+    val wallpaperData: String? = null,
+    val nicknames: Map<String, String> = emptyMap(),
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
 ) {
@@ -65,6 +72,9 @@ data class Conversation(
     }
 
     fun blockedByUid(uid: String): Boolean = blockedBy[uid] == true
+
+    fun displayNameFor(uid: String, fallback: String): String =
+        nicknames[uid]?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
 }
 
 @Keep
@@ -74,6 +84,7 @@ data class ChatMessage(
     val conversationId: String = "",
     val memberUids: List<String> = emptyList(),
     val senderUid: String = "",
+    val senderName: String? = null,
     val messageType: String = MessageType.TEXT,
     val text: String = "",
     val mediaData: String? = null,
@@ -81,6 +92,9 @@ data class ChatMessage(
     val fileName: String? = null,
     val fileSizeBytes: Long? = null,
     val voiceDurationSec: Int? = null,
+    val thumbData: String? = null,
+    val videoDurationSec: Int? = null,
+    val chunkCount: Int = 0,
     val replyToId: String? = null,
     val replyToText: String? = null,
     val replyToSender: String? = null,
@@ -97,9 +111,11 @@ data class ChatMessage(
 object MessageType {
     const val TEXT = "TEXT"
     const val IMAGE = "IMAGE"
+    const val VIDEO = "VIDEO"
     const val VOICE = "VOICE"
     const val FILE = "FILE"
     const val DELETED = "DELETED"
+    const val CALL = "CALL"
 }
 
 data class ChatListItem(
@@ -163,47 +179,23 @@ data class AppConfig(
     }
 }
 
-const val ADMIN_EMAIL = "ntnaim34@gmail.com"
-const val ADMIN_DEEP_LINK = "berrychat://naim"
-
-fun isAuthorizedAdmin(email: String?, emailVerified: Boolean): Boolean =
-    emailVerified && email?.trim().equals(ADMIN_EMAIL, ignoreCase = true)
-
 fun buildWhatsAppUrl(rawNumber: String): String {
     val digits = rawNumber.filter { it.isDigit() }
     return if (digits.length >= 6) "https://wa.me/$digits" else ""
 }
 
-fun normalizeHttpsOrEmpty(raw: String): Result<String> {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return Result.success("")
-    val candidate = when {
-        trimmed.startsWith("https://", ignoreCase = true) -> "https://" + trimmed.substring(8)
-        trimmed.contains("://") -> return Result.failure(Exception("Only https:// links are allowed."))
-        trimmed.startsWith("javascript:", ignoreCase = true) ||
-            trimmed.startsWith("data:", ignoreCase = true) ||
-            trimmed.startsWith("file:", ignoreCase = true) ->
-            return Result.failure(Exception("Only https:// links are allowed."))
-        else -> "https://$trimmed"
-    }
-    if (candidate.length > 300 || candidate.any { it.isWhitespace() } || !candidate.substring(8).contains('.')) {
-        return Result.failure(Exception("Please enter a valid https:// link."))
-    }
-    return Result.success(candidate)
-}
-
 sealed interface BerryRoute {
     data object ChatList : BerryRoute
     data class PrivateChat(val partnerUid: String) : BerryRoute
+    data class GroupChat(val groupId: String) : BerryRoute
+    data object NaimAi : BerryRoute
     data class UserProfile(val userUid: String, val startInEdit: Boolean = false) : BerryRoute
     data object Settings : BerryRoute
-    data object AdminPanel : BerryRoute
 }
 
 sealed interface AuthRoute {
     data object Login : AuthRoute
     data object SignUp : AuthRoute
-    data object AdminGate : AuthRoute
 }
 
 data class UserActionTarget(
@@ -229,6 +221,5 @@ fun suggestUsername(displayName: String?, email: String?): String {
         .replace(Regex("[^a-z0-9._]"), "")
         .trim('.')
         .take(18)
-    val safe = if (base.length >= 3) base else "berry${(100..999).random()}"
-    return safe
+    return if (base.length >= 3) base else "berry${(100..999).random()}"
 }

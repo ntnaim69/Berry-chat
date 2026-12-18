@@ -34,20 +34,25 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,6 +93,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.MediaCodecHelper
+import com.example.model.FriendRelation
 import com.example.model.PrivateUser
 import com.example.model.PublicProfile
 import com.example.model.isValidUsernameFormat
@@ -111,10 +118,15 @@ fun UserProfileScreen(
     chatCount: Int = 0,
     activeCount: Int = 0,
     blockedCount: Int = 0,
+    friendCount: Int = 0,
+    friendRelation: FriendRelation = FriendRelation.NONE,
     startInEdit: Boolean = false,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onMessageUser: () -> Unit,
+    onFriendAction: () -> Unit = {},
+    onAudioCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
     onToggleBlock: (Boolean) -> Unit,
     onOpenUserMenu: () -> Unit,
     onCheckUsername: suspend (String) -> Boolean,
@@ -370,7 +382,7 @@ fun UserProfileScreen(
                 if (isSelf) {
                     ProfileStatColumn(value = chatCount.toString(), label = "Chats")
                     ProfileStatColumn(value = activeCount.toString(), label = "Active")
-                    ProfileStatColumn(value = blockedCount.toString(), label = "Blocked")
+                    ProfileStatColumn(value = friendCount.toString(), label = "Friends")
                 } else {
                     ProfileStatColumn(
                         value = if (profile?.online == true && profile.showOnlineStatus) "Online" else "Offline",
@@ -418,6 +430,56 @@ fun UserProfileScreen(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                     )
+                }
+            }
+
+            if (!isSelf) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val (friendIcon, friendLabel) = when (friendRelation) {
+                        FriendRelation.NONE -> Icons.Rounded.PersonAdd to "Add Friend"
+                        FriendRelation.INCOMING -> Icons.Rounded.Check to "Accept"
+                        FriendRelation.OUTGOING -> Icons.Rounded.HourglassTop to "Requested"
+                        FriendRelation.FRIENDS -> Icons.Rounded.CheckCircle to "Friends"
+                    }
+                    OutlinedButton(
+                        onClick = onFriendAction,
+                        enabled = !isBlocked,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(48.dp)
+                            .testTag("profile_friend_action_button"),
+                    ) {
+                        Icon(friendIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(friendLabel, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onAudioCall,
+                        enabled = !isBlocked,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(48.dp)
+                            .testTag("profile_audio_call_button"),
+                    ) {
+                        Icon(Icons.Rounded.Call, contentDescription = stringResource(R.string.cd_audio_call), modifier = Modifier.size(18.dp))
+                    }
+                    OutlinedButton(
+                        onClick = onVideoCall,
+                        enabled = !isBlocked,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(48.dp)
+                            .testTag("profile_video_call_button"),
+                    ) {
+                        Icon(Icons.Rounded.Videocam, contentDescription = stringResource(R.string.cd_video_call), modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 

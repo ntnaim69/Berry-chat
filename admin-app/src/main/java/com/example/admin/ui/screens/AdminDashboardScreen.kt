@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.admin.BuildConfig
 import com.example.admin.R
 import com.example.admin.data.AdminGoogleAuthHelper
 import com.example.admin.data.AdminRepository
@@ -280,9 +281,11 @@ fun AdminDashboardScreen(
     selectedUser?.let { profile ->
         AdminUserDetailSheet(
             user = profile,
+            isSelf = profile.uid == user.uid,
             isUpdating = updatingIds.contains(profile.uid),
             onDismiss = { selectedUserUid = null },
             onToggleDiscoverable = { vm.setUserDiscoverable(profile.uid, it) },
+            onSetBanned = { banned, reason -> vm.setUserBanned(profile.uid, banned, reason) },
             onToast = vm::emitMessage,
         )
     }
@@ -301,6 +304,7 @@ private fun OverviewTab(
     val clipboard = LocalClipboardManager.current
     val onlineUsers = users.filter { it.online }
     val hiddenCount = users.count { !it.discoverable }
+    val bannedCount = users.count { it.banned }
     val hasApk = appConfig.apkDownloadUrl.isNotBlank()
 
     Column(
@@ -311,14 +315,14 @@ private fun OverviewTab(
             .testTag("admin_overview_tab"),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 2x2 KPI Grid
+        // KPI Grid
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             KpiCard("Total Users", users.size.toString(), Color.White, Modifier.weight(1f), onGoToUsers)
             KpiCard("Online Now", onlineUsers.size.toString(), AdminOnline, Modifier.weight(1f), onGoToUsers)
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             KpiCard("Hidden Users", hiddenCount.toString(), AdminAmber, Modifier.weight(1f), onGoToUsers)
-            KpiCard("APK Link", if (hasApk) "Active" else "Not set", if (hasApk) AdminBlueStart else AdminTextMuted, Modifier.weight(1f), onGoToConfig)
+            KpiCard("Banned Users", bannedCount.toString(), if (bannedCount > 0) AdminDanger else AdminTextMuted, Modifier.weight(1f), onGoToUsers)
         }
 
         // Online Strip
@@ -551,7 +555,7 @@ private fun AccountTab(
         }
 
         Box(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) {
-            Text("Berry Admin v1.0.0", style = MaterialTheme.typography.labelSmall, color = AdminTextMuted)
+            Text("Berry Admin v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = AdminTextMuted)
         }
     }
 }

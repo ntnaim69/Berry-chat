@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.R
 import com.example.model.AppConfig
 import com.example.model.ChatMessage
+import com.example.model.ChatThemeId
+import com.example.model.ChatWallpaperId
 import com.example.model.Conversation
 import com.example.model.EncodedMedia
 import com.example.model.MessageType
@@ -388,67 +390,6 @@ class BerryRepository(private val db: FirebaseFirestore) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun saveAppConfig(adminUid: String, config: AppConfig): Result<Unit> {
-        val path = "$COL_APP_CONFIG/$DOC_PUBLIC_CONFIG"
-        return try {
-            val ref = db.collection(COL_APP_CONFIG).document(DOC_PUBLIC_CONFIG)
-            val snap = ref.get().await()
-            val now = FieldValue.serverTimestamp()
-            val payload = mutableMapOf<String, Any>(
-                "facebookUrl" to config.facebookUrl.trim().take(300),
-                "instagramUrl" to config.instagramUrl.trim().take(300),
-                "tiktokUrl" to config.tiktokUrl.trim().take(300),
-                "youtubeUrl" to config.youtubeUrl.trim().take(300),
-                "telegramUrl" to config.telegramUrl.trim().take(300),
-                "whatsappNumber" to config.whatsappNumber.trim().take(24),
-                "messengerUrl" to config.messengerUrl.trim().take(300),
-                "apkDownloadUrl" to config.apkDownloadUrl.trim().take(300),
-                "announcement" to config.announcement.trim().take(240),
-                "updatedBy" to adminUid,
-                "updatedAt" to now,
-            )
-            if (snap.exists()) {
-                ref.update(payload).await()
-            } else {
-                payload["createdAt"] = now
-                ref.set(payload).await()
-            }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception(handleFirestoreError(e, OperationType.WRITE, path), e))
-        }
-    }
-
-    suspend fun adminLoadAllProfiles(): Result<List<PublicProfile>> {
-        return try {
-            val snap = db.collection(COL_PUBLIC).limit(100).get().await()
-            val list = snap.documents
-                .map { it.toPublicProfile() }
-                .sortedByDescending { it.online }
-            Result.success(list)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception(handleFirestoreError(e, OperationType.LIST, COL_PUBLIC), e))
-        }
-    }
-
-    suspend fun adminSetUserDiscoverable(targetUid: String, discoverable: Boolean): Result<Unit> {
-        val path = "$COL_PUBLIC/$targetUid"
-        return try {
-            db.collection(COL_PUBLIC).document(targetUid)
-                .update(mapOf("discoverable" to discoverable, "updatedAt" to FieldValue.serverTimestamp()))
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
-        }
-    }
-
     fun observeConversations(myUid: String): Flow<List<Conversation>> = callbackFlow {
         val reg = db.collection(COL_CONVERSATIONS)
             .whereArrayContains("memberUids", myUid)
@@ -511,6 +452,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
 
         val preview = when (messageType) {
             MessageType.IMAGE -> if (cleanText.isNotEmpty()) "Photo: $cleanText" else "Sent a photo"
+            MessageType.VIDEO -> if (cleanText.isNotEmpty()) "Video: $cleanText" else "Sent a video"
             MessageType.VOICE -> "Voice message (${formatDurationSec(voiceDurationSec ?: 1)})"
             MessageType.FILE -> "File: ${media?.fileName ?: "Attachment"}"
             else -> cleanText
@@ -563,6 +505,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
                     it.deleted -> "Unsent message"
                     it.text.isNotBlank() -> it.text
                     it.messageType == MessageType.IMAGE -> "Photo"
+                    it.messageType == MessageType.VIDEO -> "Video"
                     it.messageType == MessageType.VOICE -> "Voice message"
                     it.messageType == MessageType.FILE -> it.fileName ?: "File"
                     else -> "Message"
@@ -578,7 +521,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
                 "mediaData" to media?.base64?.take(380_000),
                 "mediaMime" to media?.mimeType?.take(80),
                 "fileName" to media?.fileName?.take(120),
-                "fileSizeBytes" to media?.sizeBytes?.coerceIn(0L, 500_000L),
+                "fileSizeBytes" to media?.sizeBytes?.coerceIn(0L, 3_500_000L),
                 "voiceDurationSec" to voiceDurationSec?.coerceIn(0, 60),
                 "replyToId" to replyTo?.id,
                 "replyToText" to replySnippet,
@@ -657,6 +600,9 @@ class BerryRepository(private val db: FirebaseFirestore) {
                     "mediaMime" to FieldValue.delete(),
                     "fileName" to FieldValue.delete(),
                     "fileSizeBytes" to FieldValue.delete(),
+                    "thumbData" to FieldValue.delete(),
+                    "videoDurationSec" to FieldValue.delete(),
+                    "chunkCount" to FieldValue.delete(),
                     "deleted" to true,
                     "updatedAt" to now,
                 ),
@@ -874,6 +820,9 @@ class BerryRepository(private val db: FirebaseFirestore) {
         lastSeen = getTimestamp("lastSeen", ServerTimestampBehavior.ESTIMATE),
         showOnlineStatus = getBoolean("showOnlineStatus") ?: true,
         discoverable = getBoolean("discoverable") ?: true,
+        banned = getBoolean("banned") ?: false,
+        banReason = getString("banReason"),
+        bannedAt = getTimestamp("bannedAt", ServerTimestampBehavior.ESTIMATE),
         createdAt = getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
         updatedAt = getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE),
     )
@@ -919,6 +868,14 @@ class BerryRepository(private val db: FirebaseFirestore) {
                 val key = k as? String ?: return@mapNotNull null
                 key to (v as? Boolean ?: false)
             }?.toMap().orEmpty(),
+            themeId = getString("themeId") ?: ChatThemeId.CLASSIC,
+            wallpaperId = getString("wallpaperId") ?: ChatWallpaperId.DEFAULT,
+            wallpaperData = getString("wallpaperData"),
+            nicknames = (get("nicknames") as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
+                val key = k as? String ?: return@mapNotNull null
+                val value = v as? String ?: return@mapNotNull null
+                key to value
+            }?.toMap().orEmpty(),
             createdAt = getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
             updatedAt = getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE),
         )
@@ -934,6 +891,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
             conversationId = getString("conversationId").orEmpty(),
             memberUids = members,
             senderUid = getString("senderUid").orEmpty(),
+            senderName = getString("senderName"),
             messageType = getString("messageType") ?: MessageType.TEXT,
             text = getString("text").orEmpty(),
             mediaData = getString("mediaData"),
@@ -941,6 +899,9 @@ class BerryRepository(private val db: FirebaseFirestore) {
             fileName = getString("fileName"),
             fileSizeBytes = (get("fileSizeBytes") as? Number)?.toLong(),
             voiceDurationSec = (get("voiceDurationSec") as? Number)?.toInt(),
+            thumbData = getString("thumbData"),
+            videoDurationSec = (get("videoDurationSec") as? Number)?.toInt(),
+            chunkCount = (get("chunkCount") as? Number)?.toInt() ?: 0,
             replyToId = getString("replyToId"),
             replyToText = getString("replyToText"),
             replyToSender = getString("replyToSender"),

@@ -1,5 +1,9 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -39,38 +44,51 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.BerryRepository
+import com.example.data.CallSignalingRepository
 import com.example.data.ChatNotificationHelper
 import com.example.data.GoogleAuthHelper
 import com.example.data.GoogleSignInOutcome
 import com.example.data.LocalPrefsRepository
+import com.example.data.NaimAiRepository
 import com.example.data.NetworkMonitor
+import com.example.data.SocialGroupRepository
 import com.example.model.AppConfig
 import com.example.model.AuthRoute
 import com.example.model.BerryRoute
+import com.example.model.CallSession
+import com.example.model.CallType
+import com.example.model.FriendRelation
 import com.example.model.LoadState
 import com.example.model.LocalPrefs
 import com.example.model.PendingSignUpDraft
+import com.example.model.PublicProfile
 import com.example.model.UserActionTarget
-import com.example.model.isAuthorizedAdmin
+import com.example.model.buildConversationId
 import com.example.model.suggestUsername
 import com.example.ui.components.BerryLogoBadge
-import com.example.ui.screens.AdminAccessGateScreen
-import com.example.ui.screens.AdminPanelScreen
+import com.example.ui.components.FullScreenVideoDialog
+import com.example.ui.screens.BannedAccountScreen
+import com.example.ui.screens.CallScreen
 import com.example.ui.screens.ChatListScreen
+import com.example.ui.screens.GroupChatScreen
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.NaimAiScreen
 import com.example.ui.screens.PrivateChatScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignUpScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.UserActionMenuSheet
 import com.example.ui.screens.UserProfileScreen
+import com.example.viewmodel.BerrySocialViewModel
 import com.example.viewmodel.BerryViewModel
+import com.example.viewmodel.NaimAiViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -79,12 +97,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+private sealed interface PendingCallAction {
+    val isVideo: Boolean
+    data class Start(val partnerUid: String, val callType: String) : PendingCallAction {
+        override val isVideo: Boolean get() = callType == CallType.VIDEO
+    }
+    data class Accept(val session: CallSession) : PendingCallAction {
+        override val isVideo: Boolean get() = session.isVideo()
+    }
+}
+
 @Composable
 fun BerryApp(
     localPrefs: LocalPrefsRepository,
     prefs: LocalPrefs,
-    openAdminFromLink: Boolean = false,
-    onAdminLinkConsumed: () -> Unit = {},
     onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
@@ -103,7 +129,6 @@ fun BerryApp(
     var authError by remember { mutableStateOf<String?>(null) }
     var authSha1 by remember { mutableStateOf<String?>(null) }
     var pendingDraft by remember { mutableStateOf<PendingSignUpDraft?>(null) }
-    var openAdminAfterSignIn by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         ChatNotificationHelper.ensureChannel(context.applicationContext)
@@ -130,39 +155,23 @@ fun BerryApp(
         splashDone = true
     }
 
-    LaunchedEffect(openAdminFromLink, splashDone, currentUser) {
-        if (openAdminFromLink && splashDone && currentUser == null) {
-            authRoute = AuthRoute.AdminGate
-            onAdminLinkConsumed()
-        }
-    }
-
-    LaunchedEffect(splashDone, currentUser?.uid, authRoute, prefs.darkMode) {
+    LaunchedEffect(splashDone, currentUser?.uid, authRoute) {
         if (!splashDone) {
             onSystemBarsChanged(true, true)
         } else if (currentUser == null) {
-            when (authRoute) {
-                AuthRoute.Login, AuthRoute.SignUp -> onSystemBarsChanged(false, false)
-                AuthRoute.AdminGate -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
-            }
+            onSystemBarsChanged(false, false)
         }
     }
 
-    fun launchGoogleSignIn(forAdmin: Boolean = false) {
+    fun launchGoogleSignIn() {
         scope.launch {
             isSigningIn = true
             authError = null
             authSha1 = null
-            if (forAdmin) openAdminAfterSignIn = true
             when (val outcome = GoogleAuthHelper.onGoogleSignInClicked(context)) {
-                is GoogleSignInOutcome.Success -> {
-                    currentUser = outcome.user
-                }
-                GoogleSignInOutcome.Cancelled -> {
-                    if (forAdmin) openAdminAfterSignIn = false
-                }
+                is GoogleSignInOutcome.Success -> currentUser = outcome.user
+                GoogleSignInOutcome.Cancelled -> Unit
                 is GoogleSignInOutcome.Failure -> {
-                    if (forAdmin) openAdminAfterSignIn = false
                     authError = outcome.message
                     authSha1 = outcome.signingSha1
                 }
@@ -216,18 +225,6 @@ fun BerryApp(
                             launchGoogleSignIn()
                         },
                     )
-
-                    AuthRoute.AdminGate -> AdminAccessGateScreen(
-                        signedInEmail = null,
-                        isSigningIn = isSigningIn,
-                        errorMessage = authError,
-                        onBack = {
-                            authError = null
-                            authSha1 = null
-                            authRoute = AuthRoute.Login
-                        },
-                        onSignInOrSwitch = { launchGoogleSignIn(forAdmin = true) },
-                    )
                 }
             }
         }
@@ -242,11 +239,6 @@ fun BerryApp(
                     prefs = prefs,
                     isOnline = isOnline,
                     pendingDraft = pendingDraft,
-                    openAdminRequested = openAdminFromLink || openAdminAfterSignIn,
-                    onConsumeAdminRequest = {
-                        openAdminAfterSignIn = false
-                        onAdminLinkConsumed()
-                    },
                     onConsumeDraft = { pendingDraft = null },
                     onSystemBarsChanged = onSystemBarsChanged,
                 )
@@ -263,16 +255,28 @@ private fun BerrySignedInApp(
     prefs: LocalPrefs,
     isOnline: Boolean,
     pendingDraft: PendingSignUpDraft?,
-    openAdminRequested: Boolean,
-    onConsumeAdminRequest: () -> Unit,
     onConsumeDraft: () -> Unit,
     onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val socialRepo = remember { SocialGroupRepository.create(appContext) }
+    val callRepo = remember { CallSignalingRepository.create(appContext) }
+    val aiRepo = remember { NaimAiRepository.create(appContext) }
+
     val vm: BerryViewModel = viewModel(
-        key = user.uid,
-        factory = BerryViewModel.Factory(user.uid, context.applicationContext, repository, localPrefs),
+        key = "berry_${user.uid}",
+        factory = BerryViewModel.Factory(user.uid, appContext, repository, localPrefs),
+    )
+    val socialVm: BerrySocialViewModel = viewModel(
+        key = "social_${user.uid}",
+        factory = BerrySocialViewModel.Factory(user.uid, appContext, socialRepo, callRepo),
+    )
+    val aiVm: NaimAiViewModel = viewModel(
+        key = "ai_${user.uid}",
+        factory = NaimAiViewModel.Factory(user.uid, appContext, aiRepo),
     )
 
     val myProfileState by vm.myProfileState.collectAsStateWithLifecycle()
@@ -289,43 +293,111 @@ private fun BerrySignedInApp(
     val activeMessages by vm.activeMessages.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val appConfig by vm.appConfig.collectAsStateWithLifecycle()
-    val adminUsersState by vm.adminUsersState.collectAsStateWithLifecycle()
-    val isAdmin = isAuthorizedAdmin(user.email, user.isEmailVerified)
+
+    val friendRequests by socialVm.friendRequests.collectAsStateWithLifecycle()
+    val friendUids by socialVm.friendUids.collectAsStateWithLifecycle()
+    val incomingRequests by socialVm.incomingRequests.collectAsStateWithLifecycle()
+    val notes by socialVm.notes.collectAsStateWithLifecycle()
+    val groups by socialVm.groups.collectAsStateWithLifecycle()
+    val activeGroup by socialVm.activeGroup.collectAsStateWithLifecycle()
+    val activeGroupMessages by socialVm.activeGroupMessages.collectAsStateWithLifecycle()
+    val isSocialBusy by socialVm.isBusy.collectAsStateWithLifecycle()
+    val isUploadingVideo by socialVm.isUploadingVideo.collectAsStateWithLifecycle()
+    val loadingVideoId by socialVm.loadingVideoId.collectAsStateWithLifecycle()
+    val playingVideoFile by socialVm.playingVideoFile.collectAsStateWithLifecycle()
+    val activeCall by socialVm.activeCall.collectAsStateWithLifecycle()
+    val callManager by socialVm.callManager.collectAsStateWithLifecycle()
+    val callElapsedSec by socialVm.callElapsedSec.collectAsStateWithLifecycle()
+
+    val aiMessages by aiVm.messages.collectAsStateWithLifecycle()
+    val aiStreamingText by aiVm.streamingText.collectAsStateWithLifecycle()
+    val aiGenerating by aiVm.isGenerating.collectAsStateWithLifecycle()
+    val aiError by aiVm.errorMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var route by remember { mutableStateOf<BerryRoute>(if (openAdminRequested) BerryRoute.AdminPanel else BerryRoute.ChatList) }
+    var route by remember { mutableStateOf<BerryRoute>(BerryRoute.ChatList) }
     var profileReturnRoute by remember { mutableStateOf<BerryRoute>(BerryRoute.ChatList) }
     var actionTarget by remember { mutableStateOf<UserActionTarget?>(null) }
+    var pendingCall by remember { mutableStateOf<PendingCallAction?>(null) }
 
-    LaunchedEffect(openAdminRequested) {
-        if (openAdminRequested) {
-            route = BerryRoute.AdminPanel
-            onConsumeAdminRequest()
+    val callPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val action = pendingCall
+        pendingCall = null
+        if (action == null) return@rememberLauncherForActivityResult
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camOk = !action.isVideo || grants[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micOk && camOk) {
+            when (action) {
+                is PendingCallAction.Start -> socialVm.startCall(action.partnerUid, action.callType)
+                is PendingCallAction.Accept -> socialVm.acceptIncomingCall(action.session)
+            }
+        } else {
+            val needed = if (action.isVideo) "Microphone and camera" else "Microphone"
+            vm.emitMessage("$needed permission is required for this call.")
         }
     }
 
-    LaunchedEffect(myProfileState, route, prefs.darkMode) {
+    fun requestCallAction(action: PendingCallAction) {
+        val needed = buildList {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (action.isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+        }
+        if (needed.isEmpty()) {
+            when (action) {
+                is PendingCallAction.Start -> socialVm.startCall(action.partnerUid, action.callType)
+                is PendingCallAction.Accept -> socialVm.acceptIncomingCall(action.session)
+            }
+        } else {
+            pendingCall = action
+            callPermLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(myProfileState, route, prefs.darkMode, activeCall != null) {
         val loadedProfile = (myProfileState as? LoadState.Success)?.data
-        val isOnboarding = myProfileState is LoadState.Success && loadedProfile == null && route != BerryRoute.AdminPanel
+        val isOnboarding = myProfileState is LoadState.Success && loadedProfile == null
         when {
+            activeCall != null -> onSystemBarsChanged(true, true)
+            loadedProfile?.banned == true -> onSystemBarsChanged(true, true)
             isOnboarding -> onSystemBarsChanged(false, false)
             myProfileState !is LoadState.Success -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
-            route is BerryRoute.ChatList -> onSystemBarsChanged(true, true)
+            route is BerryRoute.ChatList || route is BerryRoute.NaimAi -> onSystemBarsChanged(true, true)
             route is BerryRoute.UserProfile -> onSystemBarsChanged(true, prefs.darkMode)
             else -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
         }
     }
 
     LaunchedEffect(Unit) {
-        vm.snackbar.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+        vm.snackbar.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+    LaunchedEffect(Unit) {
+        socialVm.snackbar.collect { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+
+    LaunchedEffect(myProfileState) {
+        val loaded = (myProfileState as? LoadState.Success)?.data
+        if (loaded != null && !loaded.banned) {
+            vm.setPresence(true)
         }
     }
 
-    LaunchedEffect((myProfileState as? LoadState.Success)?.data != null) {
-        if ((myProfileState as? LoadState.Success)?.data != null) {
-            vm.setPresence(true)
+    // Keep social/group/call/note profiles cached for avatars and names
+    LaunchedEffect(friendRequests, notes.keys, activeGroup?.memberUids, activeCall?.id) {
+        val uids = buildSet {
+            friendRequests.forEach { add(it.otherUid(user.uid)) }
+            addAll(notes.keys)
+            activeGroup?.memberUids?.let { addAll(it) }
+            activeCall?.let { add(it.peerUid(user.uid)) }
         }
+        uids.filter { it.isNotBlank() && it != user.uid }.forEach { vm.ensureProfileObserved(it) }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -341,14 +413,21 @@ private fun BerrySignedInApp(
     }
 
     fun openChat(partnerUid: String) {
+        socialVm.setActiveGroup(null)
         vm.setActivePartner(partnerUid)
         route = BerryRoute.PrivateChat(partnerUid)
+    }
+
+    fun openGroup(groupId: String) {
+        vm.setActivePartner(null)
+        socialVm.setActiveGroup(groupId)
+        route = BerryRoute.GroupChat(groupId)
     }
 
     fun openProfile(targetUid: String, startInEdit: Boolean = false) {
         if (targetUid != user.uid) vm.ensureProfileObserved(targetUid)
         profileReturnRoute = when (val cur = route) {
-            is BerryRoute.PrivateChat, BerryRoute.Settings, BerryRoute.AdminPanel -> cur
+            is BerryRoute.PrivateChat, is BerryRoute.GroupChat, BerryRoute.Settings -> cur
             else -> BerryRoute.ChatList
         }
         route = BerryRoute.UserProfile(targetUid, startInEdit)
@@ -356,7 +435,7 @@ private fun BerrySignedInApp(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (val state = myProfileState) {
@@ -397,22 +476,7 @@ private fun BerrySignedInApp(
 
                 is LoadState.Success -> {
                     val myProfile = state.data
-                    if (myProfile == null && route == BerryRoute.AdminPanel) {
-                        AdminPanelScreen(
-                            isAuthorized = isAdmin,
-                            signedInEmail = user.email,
-                            appConfig = appConfig,
-                            usersState = adminUsersState,
-                            isSaving = isBusy,
-                            onBack = { route = BerryRoute.ChatList },
-                            onSwitchAccount = { vm.signOut(context) },
-                            onRefreshUsers = vm::refreshAdminUsers,
-                            onSaveConfig = vm::saveAppConfig,
-                            onToggleUserDiscoverable = vm::adminSetUserDiscoverable,
-                            onOpenUserProfile = { vm.emitMessage("Finish your profile setup to open user profiles.") },
-                            onToast = vm::emitMessage,
-                        )
-                    } else if (myProfile == null) {
+                    if (myProfile == null) {
                         val initial = remember(pendingDraft, user.uid) {
                             pendingDraft ?: PendingSignUpDraft(
                                 fullName = user.displayName.orEmpty(),
@@ -445,17 +509,36 @@ private fun BerrySignedInApp(
                                 }
                             },
                         )
+                    } else if (myProfile.banned) {
+                        BannedAccountScreen(
+                            reason = myProfile.banReason,
+                            onSignOut = { vm.signOut(context) },
+                        )
                     } else {
                         val blockedSet = remember(myPrivate?.blockedUids) {
                             myPrivate?.blockedUids?.toSet().orEmpty()
                         }
                         val allChats = (chatItemsState as? LoadState.Success)?.data.orEmpty()
                         val convPartnerIds = remember(allChats) { allChats.map { it.partnerUid }.toSet() }
-                        val forwardCandidates = remember(allChats, discoverablePeople, profileCache) {
-                            val map = linkedMapOf<String, com.example.model.PublicProfile>()
-                            allChats.mapNotNull { it.partner }.forEach { map[it.uid] = it }
-                            discoverablePeople.forEach { map.putIfAbsent(it.uid, it) }
+                        val forwardCandidates = remember(allChats, discoverablePeople, friendUids, profileCache, blockedSet) {
+                            val map = linkedMapOf<String, PublicProfile>()
+                            friendUids.forEach { uid ->
+                                profileCache[uid]?.let { if (!blockedSet.contains(uid)) map[uid] = it }
+                            }
+                            allChats.mapNotNull { it.partner }
+                                .filter { !blockedSet.contains(it.uid) }
+                                .forEach { map.putIfAbsent(it.uid, it) }
+                            discoverablePeople
+                                .filter { !blockedSet.contains(it.uid) }
+                                .forEach { map.putIfAbsent(it.uid, it) }
                             map.values.filter { it.uid != user.uid }
+                        }
+                        val mergedProfileCache = remember(profileCache, discoverablePeople, allChats) {
+                            buildMap {
+                                discoverablePeople.forEach { put(it.uid, it) }
+                                allChats.mapNotNull { it.partner }.forEach { put(it.uid, it) }
+                                putAll(profileCache)
+                            }
                         }
 
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -469,6 +552,13 @@ private fun BerrySignedInApp(
                                         blockedUids = blockedSet,
                                         isOnline = isOnline,
                                         chatItemsState = chatItemsState,
+                                        groups = groups,
+                                        notes = notes,
+                                        friendRequests = friendRequests,
+                                        friendUids = friendUids,
+                                        incomingRequests = incomingRequests,
+                                        profileCache = mergedProfileCache,
+                                        isSocialBusy = isSocialBusy,
                                         discoverablePeople = discoverablePeople,
                                         searchQuery = searchQuery,
                                         searchResults = searchResults,
@@ -477,6 +567,20 @@ private fun BerrySignedInApp(
                                         announcement = appConfig.announcement,
                                         onSearchQueryChange = vm::updateSearchQuery,
                                         onOpenChat = ::openChat,
+                                        onOpenGroup = ::openGroup,
+                                        onOpenNaimAi = { route = BerryRoute.NaimAi },
+                                        onSaveNote = socialVm::saveMyNote,
+                                        onDeleteNote = socialVm::deleteMyNote,
+                                        onReplyToNote = { authorUid, noteText, reply ->
+                                            vm.sendTextMessage(authorUid, "Replying to note \"$noteText\": $reply", null)
+                                            vm.emitMessage("Reply sent")
+                                        },
+                                        onCreateGroup = { name, photo, members ->
+                                            socialVm.createGroup(myProfile.fullName, name, photo, members, ::openGroup)
+                                        },
+                                        onSendFriendRequest = socialVm::sendFriendRequest,
+                                        onAcceptFriendRequest = socialVm::acceptFriendRequest,
+                                        onRemoveFriendOrRequest = socialVm::removeFriendOrRequest,
                                         onOpenOwnProfile = { openProfile(user.uid) },
                                         onOpenUserProfile = { openProfile(it) },
                                         onOpenSettings = { route = BerryRoute.Settings },
@@ -490,15 +594,21 @@ private fun BerrySignedInApp(
                                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     val selectedUid = (currentRoute as? BerryRoute.PrivateChat)?.partnerUid ?: activePartnerUid
                                     if (selectedUid != null) {
+                                        val selectedPartner = activePartner ?: mergedProfileCache[selectedUid]
+                                        val convId = activeConversation?.id?.ifBlank { buildConversationId(user.uid, selectedUid) }
+                                            ?: buildConversationId(user.uid, selectedUid)
                                         PrivateChatScreen(
                                             myUid = user.uid,
+                                            myProfile = myProfile,
                                             partnerUid = selectedUid,
-                                            partner = activePartner ?: profileCache[selectedUid],
+                                            partner = selectedPartner,
                                             conversation = activeConversation,
                                             messagesState = activeMessages,
                                             forwardCandidates = forwardCandidates,
                                             isBlockedByMe = blockedSet.contains(selectedUid),
                                             isOnline = isOnline,
+                                            isUploadingVideo = isUploadingVideo,
+                                            loadingVideoId = loadingVideoId,
                                             showBackButton = false,
                                             onBack = {
                                                 vm.setActivePartner(null)
@@ -508,14 +618,26 @@ private fun BerrySignedInApp(
                                             onOpenUserMenu = {
                                                 actionTarget = UserActionTarget(
                                                     uid = selectedUid,
-                                                    profile = activePartner ?: profileCache[selectedUid],
+                                                    profile = selectedPartner,
                                                     hasConversation = convPartnerIds.contains(selectedUid),
                                                 )
                                             },
+                                            onAudioCall = { requestCallAction(PendingCallAction.Start(selectedUid, CallType.AUDIO)) },
+                                            onVideoCall = { requestCallAction(PendingCallAction.Start(selectedUid, CallType.VIDEO)) },
                                             onUnblockPartner = { vm.toggleBlockUser(selectedUid, false) },
                                             onSendText = { text, reply -> vm.sendTextMessage(selectedUid, text, reply) },
                                             onSendMedia = { type, media, cap, sec, reply ->
                                                 vm.sendMediaMessage(selectedUid, type, media, cap, sec, reply)
+                                            },
+                                            onSendVideoUri = { uri, cap, reply ->
+                                                val replyName = reply?.let {
+                                                    if (it.senderUid == user.uid) myProfile.fullName else selectedPartner?.fullName
+                                                }
+                                                socialVm.sendDmVideoFromUri(selectedUid, uri, cap, reply, replyName)
+                                            },
+                                            onPlayVideo = { msg -> socialVm.openVideoMessage(false, convId, msg) },
+                                            onSaveCustomization = { t, wp, wpData, clearWp, nicks ->
+                                                socialVm.saveDmCustomization(selectedUid, t, wp, wpData, clearWp, nicks)
                                             },
                                             onEditMessage = { msg, text, latest -> vm.editMessage(selectedUid, msg, text, latest) },
                                             onUnsendMessage = { msg, latest -> vm.unsendMessage(selectedUid, msg, latest) },
@@ -556,6 +678,13 @@ private fun BerrySignedInApp(
                                             blockedUids = blockedSet,
                                             isOnline = isOnline,
                                             chatItemsState = chatItemsState,
+                                            groups = groups,
+                                            notes = notes,
+                                            friendRequests = friendRequests,
+                                            friendUids = friendUids,
+                                            incomingRequests = incomingRequests,
+                                            profileCache = mergedProfileCache,
+                                            isSocialBusy = isSocialBusy,
                                             discoverablePeople = discoverablePeople,
                                             searchQuery = searchQuery,
                                             searchResults = searchResults,
@@ -563,6 +692,20 @@ private fun BerrySignedInApp(
                                             announcement = appConfig.announcement,
                                             onSearchQueryChange = vm::updateSearchQuery,
                                             onOpenChat = ::openChat,
+                                            onOpenGroup = ::openGroup,
+                                            onOpenNaimAi = { route = BerryRoute.NaimAi },
+                                            onSaveNote = socialVm::saveMyNote,
+                                            onDeleteNote = socialVm::deleteMyNote,
+                                            onReplyToNote = { authorUid, noteText, reply ->
+                                                vm.sendTextMessage(authorUid, "Replying to note \"$noteText\": $reply", null)
+                                                vm.emitMessage("Reply sent")
+                                            },
+                                            onCreateGroup = { name, photo, members ->
+                                                socialVm.createGroup(myProfile.fullName, name, photo, members, ::openGroup)
+                                            },
+                                            onSendFriendRequest = socialVm::sendFriendRequest,
+                                            onAcceptFriendRequest = socialVm::acceptFriendRequest,
+                                            onRemoveFriendOrRequest = socialVm::removeFriendOrRequest,
                                             onOpenOwnProfile = { openProfile(user.uid) },
                                             onOpenUserProfile = { openProfile(it) },
                                             onOpenSettings = { route = BerryRoute.Settings },
@@ -573,38 +716,130 @@ private fun BerrySignedInApp(
                                             onRetry = vm::retry,
                                         )
 
-                                        is BerryRoute.PrivateChat -> PrivateChatScreen(
-                                            myUid = user.uid,
-                                            partnerUid = screen.partnerUid,
-                                            partner = activePartner ?: profileCache[screen.partnerUid],
-                                            conversation = activeConversation,
-                                            messagesState = activeMessages,
-                                            forwardCandidates = forwardCandidates,
-                                            isBlockedByMe = blockedSet.contains(screen.partnerUid),
-                                            isOnline = isOnline,
-                                            onBack = {
-                                                vm.setActivePartner(null)
-                                                route = BerryRoute.ChatList
-                                            },
-                                            onOpenPartnerProfile = { openProfile(screen.partnerUid) },
-                                            onOpenUserMenu = {
-                                                actionTarget = UserActionTarget(
-                                                    uid = screen.partnerUid,
-                                                    profile = activePartner ?: profileCache[screen.partnerUid],
-                                                    hasConversation = convPartnerIds.contains(screen.partnerUid),
+                                        is BerryRoute.PrivateChat -> {
+                                            val partner = activePartner ?: mergedProfileCache[screen.partnerUid]
+                                            val convId = activeConversation?.id?.ifBlank { buildConversationId(user.uid, screen.partnerUid) }
+                                                ?: buildConversationId(user.uid, screen.partnerUid)
+                                            PrivateChatScreen(
+                                                myUid = user.uid,
+                                                myProfile = myProfile,
+                                                partnerUid = screen.partnerUid,
+                                                partner = partner,
+                                                conversation = activeConversation,
+                                                messagesState = activeMessages,
+                                                forwardCandidates = forwardCandidates,
+                                                isBlockedByMe = blockedSet.contains(screen.partnerUid),
+                                                isOnline = isOnline,
+                                                isUploadingVideo = isUploadingVideo,
+                                                loadingVideoId = loadingVideoId,
+                                                onBack = {
+                                                    vm.setActivePartner(null)
+                                                    route = BerryRoute.ChatList
+                                                },
+                                                onOpenPartnerProfile = { openProfile(screen.partnerUid) },
+                                                onOpenUserMenu = {
+                                                    actionTarget = UserActionTarget(
+                                                        uid = screen.partnerUid,
+                                                        profile = partner,
+                                                        hasConversation = convPartnerIds.contains(screen.partnerUid),
+                                                    )
+                                                },
+                                                onAudioCall = { requestCallAction(PendingCallAction.Start(screen.partnerUid, CallType.AUDIO)) },
+                                                onVideoCall = { requestCallAction(PendingCallAction.Start(screen.partnerUid, CallType.VIDEO)) },
+                                                onUnblockPartner = { vm.toggleBlockUser(screen.partnerUid, false) },
+                                                onSendText = { text, reply -> vm.sendTextMessage(screen.partnerUid, text, reply) },
+                                                onSendMedia = { type, media, cap, sec, reply ->
+                                                    vm.sendMediaMessage(screen.partnerUid, type, media, cap, sec, reply)
+                                                },
+                                                onSendVideoUri = { uri, cap, reply ->
+                                                    val replyName = reply?.let {
+                                                        if (it.senderUid == user.uid) myProfile.fullName else partner?.fullName
+                                                    }
+                                                    socialVm.sendDmVideoFromUri(screen.partnerUid, uri, cap, reply, replyName)
+                                                },
+                                                onPlayVideo = { msg -> socialVm.openVideoMessage(false, convId, msg) },
+                                                onSaveCustomization = { t, wp, wpData, clearWp, nicks ->
+                                                    socialVm.saveDmCustomization(screen.partnerUid, t, wp, wpData, clearWp, nicks)
+                                                },
+                                                onEditMessage = { msg, text, latest -> vm.editMessage(screen.partnerUid, msg, text, latest) },
+                                                onUnsendMessage = { msg, latest -> vm.unsendMessage(screen.partnerUid, msg, latest) },
+                                                onToggleReaction = { msg, emoji -> vm.toggleReaction(screen.partnerUid, msg, emoji) },
+                                                onForwardMessage = vm::forwardMessage,
+                                                onTypingChanged = { hasText -> vm.onComposerTextChanged(screen.partnerUid, hasText) },
+                                                onMarkRead = { msgs -> vm.markActiveChatRead(screen.partnerUid, msgs) },
+                                                onToast = vm::emitMessage,
+                                            )
+                                        }
+
+                                        is BerryRoute.GroupChat -> {
+                                            val grp = activeGroup ?: groups.firstOrNull { it.id == screen.groupId }
+                                            if (grp == null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(MaterialTheme.colorScheme.background),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                                }
+                                            } else {
+                                                GroupChatScreen(
+                                                    myUid = user.uid,
+                                                    myProfile = myProfile,
+                                                    group = grp,
+                                                    messagesState = activeGroupMessages,
+                                                    profileCache = mergedProfileCache,
+                                                    addCandidates = forwardCandidates,
+                                                    isOnline = isOnline,
+                                                    isUploadingVideo = isUploadingVideo,
+                                                    loadingVideoId = loadingVideoId,
+                                                    onBack = {
+                                                        socialVm.setActiveGroup(null)
+                                                        route = BerryRoute.ChatList
+                                                    },
+                                                    onOpenUserProfile = { uid -> openProfile(uid) },
+                                                    onSendText = { text, reply, replyName ->
+                                                        socialVm.sendGroupText(myProfile.fullName, grp, text, reply, replyName)
+                                                    },
+                                                    onSendMedia = { type, media, cap, sec, reply, replyName ->
+                                                        socialVm.sendGroupMedia(myProfile.fullName, grp, type, media, cap, sec, reply, replyName)
+                                                    },
+                                                    onSendVideoUri = { uri, cap, reply, replyName ->
+                                                        socialVm.sendGroupVideoFromUri(myProfile.fullName, grp, uri, cap, reply, replyName)
+                                                    },
+                                                    onPlayVideo = { msg -> socialVm.openVideoMessage(true, grp.id, msg) },
+                                                    onEditMessage = { msg, text, latest -> socialVm.editGroupMessage(grp.id, msg, text, latest) },
+                                                    onUnsendMessage = { msg, latest -> socialVm.unsendGroupMessage(grp.id, msg, latest) },
+                                                    onToggleReaction = { msg, emoji -> socialVm.toggleGroupReaction(grp.id, msg, emoji) },
+                                                    onMarkRead = { socialVm.markGroupRead(grp) },
+                                                    onRename = { newName -> socialVm.renameGroup(grp.id, newName) },
+                                                    onChangePhoto = { photo -> socialVm.changeGroupPhoto(grp.id, photo) },
+                                                    onAddMembers = { uids -> socialVm.addGroupMembers(grp, uids) },
+                                                    onRemoveMember = { uid -> socialVm.removeGroupMember(grp, uid) },
+                                                    onLeaveGroup = {
+                                                        socialVm.removeGroupMember(grp, user.uid) {
+                                                            socialVm.setActiveGroup(null)
+                                                            route = BerryRoute.ChatList
+                                                        }
+                                                    },
+                                                    onSaveCustomization = { t, wp, wpData, clearWp, nicks ->
+                                                        socialVm.saveGroupCustomization(grp, t, wp, wpData, clearWp, nicks)
+                                                    },
+                                                    onToast = vm::emitMessage,
                                                 )
-                                            },
-                                            onUnblockPartner = { vm.toggleBlockUser(screen.partnerUid, false) },
-                                            onSendText = { text, reply -> vm.sendTextMessage(screen.partnerUid, text, reply) },
-                                            onSendMedia = { type, media, cap, sec, reply ->
-                                                vm.sendMediaMessage(screen.partnerUid, type, media, cap, sec, reply)
-                                            },
-                                            onEditMessage = { msg, text, latest -> vm.editMessage(screen.partnerUid, msg, text, latest) },
-                                            onUnsendMessage = { msg, latest -> vm.unsendMessage(screen.partnerUid, msg, latest) },
-                                            onToggleReaction = { msg, emoji -> vm.toggleReaction(screen.partnerUid, msg, emoji) },
-                                            onForwardMessage = vm::forwardMessage,
-                                            onTypingChanged = { hasText -> vm.onComposerTextChanged(screen.partnerUid, hasText) },
-                                            onMarkRead = { msgs -> vm.markActiveChatRead(screen.partnerUid, msgs) },
+                                            }
+                                        }
+
+                                        BerryRoute.NaimAi -> NaimAiScreen(
+                                            messages = aiMessages,
+                                            streamingText = aiStreamingText,
+                                            isGenerating = aiGenerating,
+                                            errorMessage = aiError,
+                                            onBack = { route = BerryRoute.ChatList },
+                                            onSend = { text, imageUri -> aiVm.sendPrompt(text, imageUri) },
+                                            onRetry = aiVm::retryLast,
+                                            onClearChat = aiVm::clearChat,
+                                            onDismissError = aiVm::dismissError,
                                             onToast = vm::emitMessage,
                                         )
 
@@ -615,8 +850,11 @@ private fun BerrySignedInApp(
                                                     .distinctBy { it.uid }
                                                     .count { it.online && it.showOnlineStatus && !blockedSet.contains(it.uid) }
                                             }
+                                            val relation = remember(friendRequests, screen.userUid) {
+                                                socialVm.relationWith(screen.userUid, friendRequests)
+                                            }
                                             UserProfileScreen(
-                                                profile = if (isSelf) myProfile else profileCache[screen.userUid],
+                                                profile = if (isSelf) myProfile else mergedProfileCache[screen.userUid],
                                                 privateUser = if (isSelf) myPrivate else null,
                                                 isSelf = isSelf,
                                                 isBlocked = blockedSet.contains(screen.userUid),
@@ -625,14 +863,26 @@ private fun BerrySignedInApp(
                                                 chatCount = allChats.size,
                                                 activeCount = activeCount,
                                                 blockedCount = blockedSet.size,
+                                                friendCount = friendUids.size,
+                                                friendRelation = relation,
                                                 onBack = { route = profileReturnRoute },
                                                 onOpenSettings = { route = BerryRoute.Settings },
                                                 onMessageUser = { openChat(screen.userUid) },
+                                                onFriendAction = {
+                                                    when (relation) {
+                                                        FriendRelation.NONE -> socialVm.sendFriendRequest(screen.userUid)
+                                                        FriendRelation.INCOMING -> socialVm.acceptFriendRequest(screen.userUid)
+                                                        FriendRelation.OUTGOING -> socialVm.removeFriendOrRequest(screen.userUid, "Request cancelled")
+                                                        FriendRelation.FRIENDS -> socialVm.removeFriendOrRequest(screen.userUid, "Removed from friends")
+                                                    }
+                                                },
+                                                onAudioCall = { requestCallAction(PendingCallAction.Start(screen.userUid, CallType.AUDIO)) },
+                                                onVideoCall = { requestCallAction(PendingCallAction.Start(screen.userUid, CallType.VIDEO)) },
                                                 onToggleBlock = { block -> vm.toggleBlockUser(screen.userUid, block) },
                                                 onOpenUserMenu = {
                                                     actionTarget = UserActionTarget(
                                                         uid = screen.userUid,
-                                                        profile = profileCache[screen.userUid],
+                                                        profile = mergedProfileCache[screen.userUid],
                                                         hasConversation = convPartnerIds.contains(screen.userUid),
                                                     )
                                                 },
@@ -643,7 +893,7 @@ private fun BerrySignedInApp(
                                         }
 
                                         BerryRoute.Settings -> {
-                                            val blockedList = blockedSet.map { uid -> uid to profileCache[uid] }
+                                            val blockedList = blockedSet.map { uid -> uid to mergedProfileCache[uid] }
                                             SettingsScreen(
                                                 myProfile = myProfile,
                                                 myPrivate = myPrivate,
@@ -651,11 +901,9 @@ private fun BerrySignedInApp(
                                                 rememberSession = prefs.rememberSession,
                                                 blockedProfiles = blockedList,
                                                 appConfig = appConfig,
-                                                isAdmin = isAdmin,
                                                 onBack = { route = BerryRoute.ChatList },
                                                 onOpenProfile = { openProfile(user.uid, startInEdit = false) },
                                                 onEditProfile = { openProfile(user.uid, startInEdit = true) },
-                                                onOpenAdminPanel = { route = BerryRoute.AdminPanel },
                                                 onToggleDarkMode = vm::setDarkMode,
                                                 onToggleRememberSession = vm::setRememberSession,
                                                 onToggleNotifications = vm::setNotifyMessages,
@@ -670,27 +918,12 @@ private fun BerrySignedInApp(
                                                 onToast = vm::emitMessage,
                                             )
                                         }
-
-                                        BerryRoute.AdminPanel -> AdminPanelScreen(
-                                            isAuthorized = isAdmin,
-                                            signedInEmail = user.email,
-                                            appConfig = appConfig,
-                                            usersState = adminUsersState,
-                                            isSaving = isBusy,
-                                            onBack = { route = BerryRoute.Settings },
-                                            onSwitchAccount = { vm.signOut(context) },
-                                            onRefreshUsers = vm::refreshAdminUsers,
-                                            onSaveConfig = vm::saveAppConfig,
-                                            onToggleUserDiscoverable = vm::adminSetUserDiscoverable,
-                                            onOpenUserProfile = { uid -> openProfile(uid) },
-                                            onToast = vm::emitMessage,
-                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Screen 8: User Action Menu Bottom Sheet
+                        // User Action Menu Bottom Sheet
                         actionTarget?.let { target ->
                             UserActionMenuSheet(
                                 target = target,
@@ -700,6 +933,8 @@ private fun BerrySignedInApp(
                                 onViewProfile = { openProfile(target.uid) },
                                 onCopyUsername = { vm.emitMessage("Copied @$it") },
                                 onToggleBlock = { block -> vm.toggleBlockUser(target.uid, block) },
+                                onAudioCall = { requestCallAction(PendingCallAction.Start(target.uid, CallType.AUDIO)) },
+                                onVideoCall = { requestCallAction(PendingCallAction.Start(target.uid, CallType.VIDEO)) },
                                 onDeleteConversation = {
                                     vm.deleteConversation(target.uid) {
                                         if ((route as? BerryRoute.PrivateChat)?.partnerUid == target.uid) {
@@ -708,6 +943,33 @@ private fun BerrySignedInApp(
                                         }
                                     }
                                 },
+                            )
+                        }
+
+                        // Full-Screen Video Player Dialog
+                        playingVideoFile?.let { file ->
+                            FullScreenVideoDialog(
+                                videoFile = file,
+                                onDismiss = socialVm::closeVideoPlayer,
+                            )
+                        }
+
+                        // Full-Screen Active / Incoming WebRTC Call Overlay
+                        activeCall?.let { call ->
+                            val peerUid = call.peerUid(user.uid)
+                            CallScreen(
+                                call = call,
+                                myUid = user.uid,
+                                peerProfile = mergedProfileCache[peerUid],
+                                callManager = callManager,
+                                elapsedSec = callElapsedSec,
+                                onAccept = { requestCallAction(PendingCallAction.Accept(call)) },
+                                onDecline = { socialVm.declineIncomingCall(call) },
+                                onEnd = socialVm::endActiveCall,
+                                onToggleMute = socialVm::toggleMute,
+                                onToggleSpeaker = socialVm::toggleSpeaker,
+                                onToggleCamera = socialVm::toggleCamera,
+                                onSwitchCamera = socialVm::switchCamera,
                             )
                         }
                     }

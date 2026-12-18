@@ -19,11 +19,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +67,8 @@ fun UserActionMenuSheet(
     onCopyUsername: (String) -> Unit,
     onToggleBlock: (Boolean) -> Unit,
     onDeleteConversation: () -> Unit,
+    onAudioCall: (() -> Unit)? = null,
+    onVideoCall: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -179,6 +183,30 @@ fun UserActionMenuSheet(
                                 onSendMessage()
                             },
                         )
+                        if (!isBlocked && onAudioCall != null) {
+                            FloatingMenuRow(
+                                icon = Icons.Rounded.Call,
+                                title = "Call",
+                                tint = BerryBlue,
+                                tag = "menu_action_audio_call",
+                                onClick = {
+                                    onDismiss()
+                                    onAudioCall()
+                                },
+                            )
+                        }
+                        if (!isBlocked && onVideoCall != null) {
+                            FloatingMenuRow(
+                                icon = Icons.Rounded.Videocam,
+                                title = "Video Call",
+                                tint = BerryBlue,
+                                tag = "menu_action_video_call",
+                                onClick = {
+                                    onDismiss()
+                                    onVideoCall()
+                                },
+                            )
+                        }
                         if (handle.isNotEmpty()) {
                             FloatingMenuRow(
                                 icon = Icons.Rounded.ContentCopy,

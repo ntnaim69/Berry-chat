@@ -33,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
@@ -75,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.GoogleAuthHelper
 import com.example.model.AppConfig
@@ -99,11 +99,9 @@ fun SettingsScreen(
     rememberSession: Boolean,
     blockedProfiles: List<Pair<String, PublicProfile?>>,
     appConfig: AppConfig = AppConfig.Default,
-    isAdmin: Boolean = false,
     onBack: () -> Unit,
     onEditProfile: () -> Unit,
     onOpenProfile: () -> Unit = onEditProfile,
-    onOpenAdminPanel: () -> Unit = {},
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleRememberSession: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
@@ -302,16 +300,6 @@ fun SettingsScreen(
                         tag = "settings_blocked_users_row",
                         onClick = { showBlockedSheet = true },
                     )
-                    if (isAdmin) {
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
-                        SettingsCleanRow(
-                            icon = Icons.Rounded.AdminPanelSettings,
-                            title = "Admin Panel (/naim)",
-                            iconTint = BerryBlue,
-                            tag = "settings_admin_panel_row",
-                            onClick = onOpenAdminPanel,
-                        )
-                    }
                     if (appConfig.apkDownloadUrl.isNotBlank()) {
                         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                         SettingsCleanRow(
@@ -386,7 +374,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(22.dp))
 
             Text(
-                text = "Berry Chat v1.0.0 💙",
+                text = "Berry Chat v${BuildConfig.VERSION_NAME} 💙",
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,

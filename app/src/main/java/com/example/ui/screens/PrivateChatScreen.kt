@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -37,13 +38,16 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -88,12 +92,16 @@ import com.example.model.EncodedMedia
 import com.example.model.LoadState
 import com.example.model.MessageType
 import com.example.model.PublicProfile
+import com.example.model.chatThemeById
 import com.example.ui.components.BerryAvatar
+import com.example.ui.components.ChatCustomizeSheet
+import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.EmojiPickerPanel
 import com.example.ui.components.ForwardMessageSheet
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.MessageActionsSheet
 import com.example.ui.components.MessageBubbleRow
+import com.example.ui.components.NicknameParticipant
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.TypingDotsBubble
 import com.example.ui.components.dayBucketKey
@@ -107,6 +115,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PrivateChatScreen(
     myUid: String,
+    myProfile: PublicProfile,
     partnerUid: String,
     partner: PublicProfile?,
     conversation: Conversation?,
@@ -114,13 +123,26 @@ fun PrivateChatScreen(
     forwardCandidates: List<PublicProfile>,
     isBlockedByMe: Boolean,
     isOnline: Boolean,
+    isUploadingVideo: Boolean = false,
+    loadingVideoId: String? = null,
     showBackButton: Boolean = true,
     onBack: () -> Unit,
     onOpenPartnerProfile: () -> Unit,
     onOpenUserMenu: () -> Unit,
+    onAudioCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
     onUnblockPartner: () -> Unit,
     onSendText: (text: String, replyTo: ChatMessage?) -> Unit,
     onSendMedia: (type: String, media: EncodedMedia, caption: String, voiceSec: Int?, replyTo: ChatMessage?) -> Unit,
+    onSendVideoUri: (uri: Uri, caption: String, replyTo: ChatMessage?) -> Unit = { _, _, _ -> },
+    onPlayVideo: (ChatMessage) -> Unit = {},
+    onSaveCustomization: (
+        themeId: String,
+        wallpaperId: String,
+        wallpaperData: String?,
+        clearWallpaperData: Boolean,
+        nicknames: Map<String, String>,
+    ) -> Unit = { _, _, _, _, _ -> },
     onEditMessage: (message: ChatMessage, newText: String, isLatest: Boolean) -> Unit,
     onUnsendMessage: (message: ChatMessage, isLatest: Boolean) -> Unit,
     onToggleReaction: (message: ChatMessage, emoji: String) -> Unit,
@@ -158,6 +180,7 @@ fun PrivateChatScreen(
     var isRecording by remember { mutableStateOf(false) }
     var recordSeconds by remember { mutableIntStateOf(0) }
     var isEncoding by remember { mutableStateOf(false) }
+    var showCustomizeSheet by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -202,6 +225,16 @@ fun PrivateChatScreen(
                 }.onFailure { onToast(it.message ?: "Could not prepare image.") }
                 isEncoding = false
             }
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            onSendVideoUri(uri, draft.trim(), replyTarget)
+            draft = ""
+            replyTarget = null
         }
     }
 
@@ -264,7 +297,9 @@ fun PrivateChatScreen(
         }
     }
 
-    val partnerName = partner?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val chatTheme = remember(conversation?.themeId) { chatThemeById(conversation?.themeId) }
+    val rawPartnerName = partner?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val partnerName = conversation?.displayNameFor(partnerUid, rawPartnerName) ?: rawPartnerName
     val subtitle = when {
         partnerTyping -> "typing…"
         partner != null -> formatLastSeen(partner.online, partner.showOnlineStatus, partner.lastSeen)
@@ -356,6 +391,41 @@ fun PrivateChatScreen(
                         }
                     }
                 }
+                if (!blockedEither) {
+                    IconButton(
+                        onClick = onAudioCall,
+                        modifier = Modifier.testTag("chat_audio_call_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = stringResource(R.string.cd_audio_call),
+                            tint = chatTheme.accentColor,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onVideoCall,
+                        modifier = Modifier.testTag("chat_video_call_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = stringResource(R.string.cd_video_call),
+                            tint = chatTheme.accentColor,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { showCustomizeSheet = true },
+                        modifier = Modifier.testTag("chat_customize_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = stringResource(R.string.cd_customize_chat),
+                            tint = chatTheme.accentColor,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onOpenUserMenu,
                     modifier = Modifier.testTag("chat_more_button"),
@@ -370,7 +440,11 @@ fun PrivateChatScreen(
         }
 
         // Messages Area
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        ChatWallpaperBackground(
+            wallpaperId = conversation?.wallpaperId,
+            wallpaperData = conversation?.wallpaperData,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
             when (messagesState) {
                 is LoadState.Loading -> {
                     CircularProgressIndicator(
@@ -451,6 +525,10 @@ fun PrivateChatScreen(
                                     partnerUid = partnerUid,
                                     partnerProfile = partner,
                                     isPlayingVoice = playingMessageId == msg.id,
+                                    outgoingStart = chatTheme.startColor,
+                                    outgoingEnd = chatTheme.endColor,
+                                    isLoadingVideo = loadingVideoId == msg.id,
+                                    onVideoClick = { onPlayVideo(msg) },
                                     onLongPress = { if (!msg.deleted) menuMessage = msg },
                                     onImageClick = { previewImageBase64 = it },
                                     onVoiceToggle = {
@@ -488,7 +566,7 @@ fun PrivateChatScreen(
                 }
             }
 
-            if (isEncoding) {
+            if (isEncoding || isUploadingVideo) {
                 Surface(
                     color = colors.surface.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(50),
@@ -501,9 +579,12 @@ fun PrivateChatScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = chatTheme.accentColor, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Preparing attachment…", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = if (isUploadingVideo) "Sending video…" else "Preparing attachment…",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
             }
@@ -551,6 +632,7 @@ fun PrivateChatScreen(
                         when {
                             it.text.isNotBlank() -> it.text
                             it.messageType == MessageType.IMAGE -> "Photo"
+                            it.messageType == MessageType.VIDEO -> "Video"
                             it.messageType == MessageType.VOICE -> "Voice message"
                             it.messageType == MessageType.FILE -> it.fileName ?: "File"
                             else -> ""
@@ -789,7 +871,7 @@ fun PrivateChatScreen(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(colors.primary),
+                                        .background(chatTheme.accentColor),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -823,13 +905,15 @@ fun PrivateChatScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 AttachmentTile(
-                                    icon = Icons.Rounded.EmojiEmotions,
-                                    label = "Emoji",
-                                    contentDescription = stringResource(R.string.cd_emoji),
-                                    tag = "chat_attach_emoji",
+                                    icon = Icons.Rounded.Videocam,
+                                    label = "Video",
+                                    contentDescription = stringResource(R.string.cd_attach_video),
+                                    tag = "chat_attach_video",
                                     onClick = {
                                         showAttachTray = false
-                                        showEmoji = true
+                                        videoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+                                        )
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -913,6 +997,36 @@ fun PrivateChatScreen(
     // Full-screen Image Preview
     previewImageBase64?.let { b64 ->
         FullScreenImageDialog(base64 = b64, onDismiss = { previewImageBase64 = null })
+    }
+
+    // Chat Theme, Wallpaper & Nicknames Sheet
+    if (showCustomizeSheet) {
+        val participants = remember(myProfile, partner, partnerUid, rawPartnerName) {
+            listOf(
+                NicknameParticipant(
+                    uid = myProfile.uid,
+                    realName = myProfile.fullName.ifBlank { "You" },
+                    photoData = myProfile.photoData,
+                ),
+                NicknameParticipant(
+                    uid = partnerUid,
+                    realName = rawPartnerName,
+                    photoData = partner?.photoData,
+                ),
+            )
+        }
+        ChatCustomizeSheet(
+            currentThemeId = conversation?.themeId.orEmpty(),
+            currentWallpaperId = conversation?.wallpaperId.orEmpty(),
+            currentWallpaperData = conversation?.wallpaperData,
+            currentNicknames = conversation?.nicknames.orEmpty(),
+            participants = participants,
+            onSave = { themeId, wpId, wpData, clearWp, nicks ->
+                showCustomizeSheet = false
+                onSaveCustomization(themeId, wpId, wpData, clearWp, nicks)
+            },
+            onDismiss = { showCustomizeSheet = false },
+        )
     }
 }
 

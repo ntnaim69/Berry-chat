@@ -48,6 +48,8 @@ data class AdminUserProfile(
     val lastSeen: Timestamp? = null,
     val showOnlineStatus: Boolean = true,
     val discoverable: Boolean = true,
+    val banned: Boolean = false,
+    val banReason: String? = null,
 )
 
 enum class AdminTab(val label: String) {
@@ -62,6 +64,7 @@ enum class UserFilter(val label: String) {
     Online("Online"),
     Visible("Visible"),
     Hidden("Hidden"),
+    Banned("Banned"),
 }
 
 private val HTTPS_REGEX = Regex("^https://[^\\s]+$")

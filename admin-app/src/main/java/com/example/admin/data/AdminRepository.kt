@@ -96,6 +96,23 @@ class AdminRepository(private val db: FirebaseFirestore) {
         Unit
     }.mapFailure()
 
+    suspend fun setUserBanned(uid: String, banned: Boolean, reason: String?): Result<Unit> = runCatching {
+        val updates = hashMapOf<String, Any>(
+            "banned" to banned,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (banned) {
+            updates["bannedAt"] = FieldValue.serverTimestamp()
+            val cleanReason = reason?.trim()?.take(200).orEmpty()
+            updates["banReason"] = cleanReason.ifEmpty { FieldValue.delete() }
+        } else {
+            updates["banReason"] = FieldValue.delete()
+            updates["bannedAt"] = FieldValue.delete()
+        }
+        db.collection(COL_PUBLIC).document(uid).update(updates).await()
+        Unit
+    }.mapFailure()
+
     private fun DocumentSnapshot.toAdminAppConfig(): AdminAppConfig {
         val d = AdminAppConfig.Default
         return AdminAppConfig(
@@ -127,6 +144,8 @@ class AdminRepository(private val db: FirebaseFirestore) {
             lastSeen = getTimestamp("lastSeen", ServerTimestampBehavior.ESTIMATE),
             showOnlineStatus = getBoolean("showOnlineStatus") ?: true,
             discoverable = getBoolean("discoverable") ?: true,
+            banned = getBoolean("banned") ?: false,
+            banReason = getString("banReason")?.takeIf { it.isNotBlank() },
         )
     }
 

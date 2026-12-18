@@ -25,14 +25,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -49,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -394,6 +399,7 @@ fun AdminUsersTab(
                         UserFilter.Online -> u.online
                         UserFilter.Visible -> u.discoverable
                         UserFilter.Hidden -> !u.discoverable
+                        UserFilter.Banned -> u.banned
                     }
                     val matchesTerm = term.isEmpty() || u.fullNameLower.contains(term) || u.username.lowercase().contains(term)
                     matchesFilter && matchesTerm
@@ -430,13 +436,30 @@ fun AdminUsersTab(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = user.fullName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = user.fullName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (user.banned) {
+                                                Surface(
+                                                    color = AdminDangerSoft,
+                                                    shape = RoundedCornerShape(50),
+                                                    border = BorderStroke(1.dp, AdminDanger.copy(alpha = 0.55f)),
+                                                ) {
+                                                    Text(
+                                                        text = "BANNED",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.ExtraBold),
+                                                        color = Color(0xFFFF8FA3),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                         if (user.username.isNotBlank()) {
                                             Text(
                                                 text = "@${user.username}",
@@ -484,13 +507,17 @@ fun AdminUsersTab(
 @Composable
 fun AdminUserDetailSheet(
     user: AdminUserProfile,
+    isSelf: Boolean = false,
     isUpdating: Boolean,
     onDismiss: () -> Unit,
     onToggleDiscoverable: (Boolean) -> Unit,
+    onSetBanned: (Boolean, String?) -> Unit = { _, _ -> },
     onToast: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showBanDialog by remember { mutableStateOf(false) }
+    var banReasonDraft by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -549,6 +576,71 @@ fun AdminUserDetailSheet(
                     onCheckedChange = onToggleDiscoverable,
                 )
             }
+            if (user.banned) {
+                Surface(
+                    color = AdminDangerSoft,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AdminDanger.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Account Banned",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFFFF8FA3),
+                        )
+                        if (!user.banReason.isNullOrBlank()) {
+                            Text(
+                                text = "Reason: ${user.banReason}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+            if (!isSelf) {
+                if (user.banned) {
+                    OutlinedButton(
+                        onClick = { onSetBanned(false, null) },
+                        enabled = !isUpdating,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, AdminOnline.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_unban_user_button"),
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = AdminOnline, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Unban User", color = AdminOnline, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            banReasonDraft = ""
+                            showBanDialog = true
+                        },
+                        enabled = !isUpdating,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AdminDanger,
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_ban_user_button"),
+                    ) {
+                        Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Ban User", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             Surface(
                 color = AdminInputBg,
                 shape = RoundedCornerShape(12.dp),
@@ -573,6 +665,56 @@ fun AdminUserDetailSheet(
             }
             Spacer(modifier = Modifier.height(10.dp))
         }
+    }
+
+    if (showBanDialog) {
+        AlertDialog(
+            onDismissRequest = { showBanDialog = false },
+            containerColor = AdminNavy,
+            titleContentColor = Color.White,
+            textContentColor = Color.White,
+            title = { Text("Ban ${user.fullName}?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This user will be blocked from sending or reading messages until you unban them.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AdminTextMuted,
+                    )
+                    OutlinedTextField(
+                        value = banReasonDraft,
+                        onValueChange = { if (it.length <= 200) banReasonDraft = it },
+                        label = { Text("Reason (optional)") },
+                        placeholder = { Text("Shown on the suspended screen", color = AdminTextMuted) },
+                        supportingText = { Text("${banReasonDraft.length}/200", color = AdminTextMuted) },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = adminTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_ban_reason_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBanDialog = false
+                        onSetBanned(true, banReasonDraft.trim().take(200).ifEmpty { null })
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AdminDanger, contentColor = Color.White),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("admin_confirm_ban_button"),
+                ) {
+                    Text("Ban User", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBanDialog = false }) {
+                    Text("Cancel", color = AdminTextMuted)
+                }
+            },
+        )
     }
 }
 

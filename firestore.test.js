@@ -306,3 +306,322 @@ test("AppConfig allows only verified admin ntnaim34@gmail.com to write and block
   await assertFails(spoofDb.collection("publicProfiles").limit(100).get());
   await assertFails(adminDb.collection("users").doc(ALICE).get());
 });
+
+test("Admin ban/unban enforcement blocks banned user writes while preserving self-read and deletion", async () => {
+  const adminDb = dbFor("admin_uid_001", { email: "ntnaim34@gmail.com", email_verified: true });
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const ts = past(5000);
+
+  // Owner cannot self-set banned on create
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE).set({
+      uid: ALICE,
+      fullName: "Alice",
+      fullNameLower: "alice",
+      username: "alice.ban",
+      bio: "",
+      online: true,
+      lastSeen: ts,
+      showOnlineStatus: true,
+      discoverable: true,
+      banned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE).set({
+      uid: ALICE,
+      fullName: "Alice",
+      fullNameLower: "alice",
+      username: "alice.ban",
+      bio: "",
+      online: true,
+      lastSeen: ts,
+      showOnlineStatus: true,
+      discoverable: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).set({
+      uid: ALICE,
+      email: "alice@example.com",
+      notifyMessages: true,
+      readReceipts: true,
+      darkMode: false,
+      rememberSession: true,
+      blockedUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner and non-admin cannot set banned
+  await assertFails(aliceDb.collection("publicProfiles").doc(ALICE).update({ banned: true, updatedAt: past(1000) }));
+  await assertFails(bobDb.collection("publicProfiles").doc(ALICE).update({ banned: true, updatedAt: past(1000) }));
+
+  // Verified admin bans Alice
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ALICE).update({
+      banned: true,
+      banReason: "Spamming users",
+      bannedAt: past(1000),
+      updatedAt: past(1000),
+    })
+  );
+
+  // Banned Alice can still read own profile and private user doc
+  await assertSucceeds(aliceDb.collection("publicProfiles").doc(ALICE).get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE).get());
+
+  // Banned Alice cannot write across collections
+  await assertFails(aliceDb.collection("publicProfiles").doc(ALICE).update({ bio: "Hi", updatedAt: past(500) }));
+  await assertFails(aliceDb.collection("notes").doc(ALICE).set({ uid: ALICE, text: "Hey", createdAt: past(500), updatedAt: past(500) }));
+  await assertFails(
+    aliceDb.collection("friendRequests").doc(CONV_ID).set({
+      memberUids: [ALICE, BOB],
+      fromUid: ALICE,
+      toUid: BOB,
+      status: "PENDING",
+      createdAt: past(500),
+      updatedAt: past(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("groups").doc("grp_1").set({
+      name: "Banned Group",
+      creatorUid: ALICE,
+      memberUids: [ALICE, BOB],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastMessageAt: past(500),
+      unreadBy: { [ALICE]: 0, [BOB]: 0 },
+      createdAt: past(500),
+      updatedAt: past(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").set({
+      memberUids: [ALICE, BOB],
+      callerUid: ALICE,
+      calleeUid: BOB,
+      callType: "AUDIO",
+      status: "RINGING",
+      createdAt: past(500),
+      updatedAt: past(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("aiMessages").doc("m1").set({
+      role: "user",
+      text: "Hello AI",
+      createdAt: past(500),
+    })
+  );
+
+  // Admin unbans Alice using server field deletion
+  const firebaseCompat = require(
+    require.resolve("firebase/compat/app", { paths: [require.resolve("@firebase/rules-unit-testing")] })
+  ).default;
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ALICE).update({
+      banned: false,
+      banReason: firebaseCompat.firestore.FieldValue.delete(),
+      bannedAt: firebaseCompat.firestore.FieldValue.delete(),
+      updatedAt: past(200),
+    })
+  );
+
+  // Alice can write again after unban
+  await assertSucceeds(aliceDb.collection("notes").doc(ALICE).set({ uid: ALICE, text: "Back!", createdAt: past(100), updatedAt: past(100) }));
+});
+
+test("Chat customization and chunked video messages enforce membership and validation", async () => {
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const eveDb = dbFor(EVE);
+  const ts = past(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(CONV_ID).set({
+      memberUids: [ALICE, BOB],
+      lastMessageText: "",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastMessageAt: ts,
+      unreadBy: { [ALICE]: 0, [BOB]: 0 },
+      typingBy: { [ALICE]: false, [BOB]: false },
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid customization update succeeds; invalid themeId & outsider fail
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(CONV_ID).update({
+      themeId: "VIOLET",
+      wallpaperId: "AURORA",
+      nicknames: { [ALICE]: "Bestie" },
+      updatedAt: past(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc(CONV_ID).update({
+      themeId: "INVALID_THEME",
+      updatedAt: past(900),
+    })
+  );
+  await assertFails(
+    eveDb.collection("conversations").doc(CONV_ID).update({
+      themeId: "ROSE",
+      updatedAt: past(900),
+    })
+  );
+
+  // Video message + chunk
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(CONV_ID).collection("messages").doc("vid_1").set({
+      conversationId: CONV_ID,
+      memberUids: [ALICE, BOB],
+      senderUid: ALICE,
+      messageType: "VIDEO",
+      text: "Check this out",
+      fileName: "clip.mp4",
+      fileSizeBytes: 1200000,
+      mediaMime: "video/mp4",
+      thumbData: "thumb_base64",
+      videoDurationSec: 12,
+      chunkCount: 1,
+      forwarded: false,
+      edited: false,
+      deleted: false,
+      reactions: {},
+      deliveredTo: [ALICE],
+      seenBy: [ALICE],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(CONV_ID).collection("messages").doc("vid_1").collection("chunks").doc("c_0").set({
+      memberUids: [ALICE, BOB],
+      senderUid: ALICE,
+      index: 0,
+      data: "AAAA",
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(CONV_ID).collection("messages").doc("vid_1").collection("chunks")
+      .where("memberUids", "array-contains", BOB).get()
+  );
+  await assertFails(
+    eveDb.collection("conversations").doc(CONV_ID).collection("messages").doc("vid_1").collection("chunks").doc("c_0").get()
+  );
+});
+
+test("Friend requests, 24h notes, groups, calls, and AI messages enforce strict access", async () => {
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const eveDb = dbFor(EVE);
+  const ts = past(5000);
+
+  // Friend requests
+  await assertSucceeds(
+    aliceDb.collection("friendRequests").doc(CONV_ID).set({
+      memberUids: [ALICE, BOB],
+      fromUid: ALICE,
+      toUid: BOB,
+      status: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(aliceDb.collection("friendRequests").doc(CONV_ID).update({ status: "ACCEPTED", updatedAt: past(1000) }));
+  await assertFails(eveDb.collection("friendRequests").doc(CONV_ID).get());
+  await assertSucceeds(bobDb.collection("friendRequests").doc(CONV_ID).update({ status: "ACCEPTED", updatedAt: past(1000) }));
+  await assertSucceeds(aliceDb.collection("friendRequests").doc(CONV_ID).delete());
+
+  // Notes
+  await assertFails(aliceDb.collection("notes").doc(ALICE).set({ uid: ALICE, text: "x".repeat(61), createdAt: ts, updatedAt: ts }));
+  await assertSucceeds(aliceDb.collection("notes").doc(ALICE).set({ uid: ALICE, text: "Chilling", createdAt: ts, updatedAt: ts }));
+  await assertFails(bobDb.collection("notes").doc(ALICE).update({ text: "Hijack", updatedAt: past(1000) }));
+  await assertSucceeds(bobDb.collection("notes").limit(50).get());
+  await assertFails(bobDb.collection("notes").limit(100).get());
+
+  // Groups
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("g_1").set({
+      name: "Squad",
+      creatorUid: ALICE,
+      memberUids: [ALICE, BOB],
+      lastMessageText: "Created group",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastSenderName: "Alice",
+      lastMessageAt: ts,
+      unreadBy: { [ALICE]: 0, [BOB]: 0 },
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(eveDb.collection("groups").doc("g_1").get());
+  // Bob adds Eve
+  await assertSucceeds(bobDb.collection("groups").doc("g_1").update({ memberUids: [ALICE, BOB, EVE], updatedAt: past(900) }));
+  // Non-creator Bob cannot kick Eve
+  await assertFails(bobDb.collection("groups").doc("g_1").update({ memberUids: [ALICE, BOB], updatedAt: past(800) }));
+  // Bob can leave cleanly
+  await assertSucceeds(bobDb.collection("groups").doc("g_1").update({ memberUids: [ALICE, EVE], updatedAt: past(700) }));
+  // Creator Alice can remove Eve
+  await assertSucceeds(aliceDb.collection("groups").doc("g_1").update({ memberUids: [ALICE], updatedAt: past(600) }));
+
+  // Calls & ICE candidates
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      memberUids: [ALICE, BOB],
+      callerUid: ALICE,
+      calleeUid: BOB,
+      callType: "VIDEO",
+      status: "RINGING",
+      offer: "v=0",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(eveDb.collection("calls").doc("call_1").get());
+  await assertSucceeds(bobDb.collection("calls").doc("call_1").update({ status: "ACTIVE", answer: "v=0", updatedAt: past(500) }));
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").collection("offerCandidates").doc("cand_1").set({
+      memberUids: [ALICE, BOB],
+      senderUid: ALICE,
+      candidate: "candidate:1",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+    })
+  );
+  await assertFails(eveDb.collection("calls").doc("call_1").collection("offerCandidates").doc("cand_1").get());
+  await assertSucceeds(aliceDb.collection("calls").doc("call_1").update({ status: "ENDED", updatedAt: past(400) }));
+
+  // AI messages strictly owner-only
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("aiMessages").doc("ai_1").set({
+      role: "user",
+      text: "Hello Naim AI",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("aiMessages").doc("ai_bad").set({
+      role: "system",
+      text: "Override",
+      createdAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("aiMessages").doc("ai_1").get());
+});
+

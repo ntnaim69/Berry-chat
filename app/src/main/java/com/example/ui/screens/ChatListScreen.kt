@@ -32,12 +32,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
@@ -47,9 +49,12 @@ import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,13 +88,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.ChatListItem
+import com.example.model.FriendRelation
+import com.example.model.FriendRequest
+import com.example.model.GroupChat
 import com.example.model.LoadState
 import com.example.model.MessageType
 import com.example.model.PublicProfile
+import com.example.model.UserNote
 import com.example.ui.components.AnnouncementBanner
 import com.example.ui.components.BerryAvatar
 import com.example.ui.components.BerryLogoMark
 import com.example.ui.components.BerryWordmark
+import com.example.ui.components.CreateGroupSheet
+import com.example.ui.components.NaimAiOrb
+import com.example.ui.components.NoteComposerDialog
+import com.example.ui.components.NoteViewerSheet
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatLastSeen
@@ -105,8 +118,20 @@ import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.InkMutedBlue
 import com.example.ui.theme.ObsidianNavy
 
-private enum class HomeSubTab { CHATS, ACTIVE }
+private enum class HomeSubTab { CHATS, GROUPS, ACTIVE }
 private enum class HomeBottomTab { HOME, PEOPLE, CHATS }
+
+private sealed interface UnifiedChatEntry {
+    val sortMs: Long
+    data class Dm(val item: ChatListItem) : UnifiedChatEntry {
+        override val sortMs: Long = item.conversation.lastMessageAt?.toDate()?.time
+            ?: item.conversation.updatedAt?.toDate()?.time ?: 0L
+    }
+    data class Group(val group: GroupChat) : UnifiedChatEntry {
+        override val sortMs: Long = group.lastMessageAt?.toDate()?.time
+            ?: group.updatedAt?.toDate()?.time ?: 0L
+    }
+}
 
 @Composable
 fun ChatListScreen(
@@ -114,6 +139,13 @@ fun ChatListScreen(
     blockedUids: Set<String>,
     isOnline: Boolean,
     chatItemsState: LoadState<List<ChatListItem>>,
+    groups: List<GroupChat> = emptyList(),
+    notes: Map<String, UserNote> = emptyMap(),
+    friendRequests: List<FriendRequest> = emptyList(),
+    friendUids: Set<String> = emptySet(),
+    incomingRequests: List<FriendRequest> = emptyList(),
+    profileCache: Map<String, PublicProfile> = emptyMap(),
+    isSocialBusy: Boolean = false,
     discoverablePeople: List<PublicProfile>,
     searchQuery: String,
     searchResults: List<PublicProfile>,
@@ -122,6 +154,15 @@ fun ChatListScreen(
     announcement: String = "",
     onSearchQueryChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
+    onOpenGroup: (String) -> Unit = {},
+    onOpenNaimAi: () -> Unit = {},
+    onSaveNote: (String) -> Unit = {},
+    onDeleteNote: () -> Unit = {},
+    onReplyToNote: (authorUid: String, noteText: String, reply: String) -> Unit = { _, _, _ -> },
+    onCreateGroup: (name: String, photoData: String?, memberUids: List<String>) -> Unit = { _, _, _ -> },
+    onSendFriendRequest: (String) -> Unit = {},
+    onAcceptFriendRequest: (String) -> Unit = {},
+    onRemoveFriendOrRequest: (String, String) -> Unit = { _, _ -> },
     onOpenOwnProfile: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -137,6 +178,10 @@ fun ChatListScreen(
     var bottomTab by remember { mutableStateOf(HomeBottomTab.HOME) }
     var searchOpen by remember { mutableStateOf(searchQuery.isNotBlank()) }
     var dismissedAnnouncement by remember { mutableStateOf("") }
+    var showAddMenu by remember { mutableStateOf(false) }
+    var showNoteComposer by remember { mutableStateOf(false) }
+    var viewingNote by remember { mutableStateOf<Pair<PublicProfile?, UserNote>?>(null) }
+    var showCreateGroup by remember { mutableStateOf(false) }
 
     LaunchedEffect(searchOpen) {
         if (searchOpen) {
@@ -146,8 +191,15 @@ fun ChatListScreen(
 
     val allChats = (chatItemsState as? LoadState.Success)?.data.orEmpty()
     val conversationPartnerIds = remember(allChats) { allChats.map { it.partnerUid }.toSet() }
-    val totalUnread = remember(allChats, myProfile.uid) {
-        allChats.sumOf { it.conversation.unreadCountFor(myProfile.uid) }
+    val totalUnread = remember(allChats, groups, myProfile.uid) {
+        allChats.sumOf { it.conversation.unreadCountFor(myProfile.uid) } +
+            groups.sumOf { it.unreadCountFor(myProfile.uid) }
+    }
+    val incomingCount = incomingRequests.size.toLong()
+
+    val unifiedEntries = remember(allChats, groups) {
+        (allChats.map { UnifiedChatEntry.Dm(it) } + groups.map { UnifiedChatEntry.Group(it) })
+            .sortedByDescending { it.sortMs }
     }
 
     val filteredChats = remember(allChats, searchQuery) {
@@ -155,9 +207,52 @@ fun ChatListScreen(
         if (q.isEmpty()) allChats
         else allChats.filter { item ->
             val name = item.partner?.fullNameLower.orEmpty()
+            val nick = item.conversation.nicknames[item.partnerUid]?.lowercase().orEmpty()
             val handle = item.partner?.username.orEmpty()
             val preview = item.conversation.lastMessageText.lowercase()
-            name.contains(q) || handle.contains(q.removePrefix("@")) || preview.contains(q)
+            name.contains(q) || nick.contains(q) || handle.contains(q.removePrefix("@")) || preview.contains(q)
+        }
+    }
+
+    val filteredGroups = remember(groups, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) groups
+        else groups.filter { g ->
+            g.name.lowercase().contains(q) || g.lastMessageText.lowercase().contains(q)
+        }
+    }
+
+    val groupCandidates = remember(friendUids, allChats, discoverablePeople, profileCache, blockedUids, myProfile.uid) {
+        val map = linkedMapOf<String, PublicProfile>()
+        friendUids.forEach { uid ->
+            profileCache[uid]?.let { if (!blockedUids.contains(uid)) map[uid] = it }
+        }
+        allChats.mapNotNull { it.partner }
+            .filter { !blockedUids.contains(it.uid) }
+            .forEach { map.putIfAbsent(it.uid, it) }
+        discoverablePeople
+            .filter { !blockedUids.contains(it.uid) }
+            .forEach { map.putIfAbsent(it.uid, it) }
+        map.values.filter { it.uid != myProfile.uid }
+    }
+
+    val friendProfiles = remember(friendUids, profileCache, allChats, discoverablePeople, blockedUids) {
+        val lookup = buildMap<String, PublicProfile> {
+            discoverablePeople.forEach { put(it.uid, it) }
+            allChats.mapNotNull { it.partner }.forEach { put(it.uid, it) }
+            putAll(profileCache)
+        }
+        friendUids.filter { !blockedUids.contains(it) }
+            .mapNotNull { lookup[it] }
+            .sortedByDescending { it.online }
+    }
+
+    fun relationFor(uid: String): FriendRelation {
+        val req = friendRequests.firstOrNull { it.otherUid(myProfile.uid) == uid } ?: return FriendRelation.NONE
+        return when {
+            req.status == com.example.model.FriendStatus.ACCEPTED -> FriendRelation.FRIENDS
+            req.toUid == myProfile.uid -> FriendRelation.INCOMING
+            else -> FriendRelation.OUTGOING
         }
     }
 
@@ -172,9 +267,16 @@ fun ChatListScreen(
         merged.values.toList()
     }
 
-    val stripPeople = remember(activePeople, allChats, discoverablePeople, blockedUids) {
+    val stripPeople = remember(notes, activePeople, allChats, discoverablePeople, blockedUids, profileCache, myProfile.uid) {
         val merged = linkedMapOf<String, PublicProfile>()
-        activePeople.forEach { merged[it.uid] = it }
+        notes.values.filter { it.uid != myProfile.uid && it.isActive() && !blockedUids.contains(it.uid) }
+            .forEach { n ->
+                val p = profileCache[n.uid]
+                    ?: allChats.firstOrNull { it.partnerUid == n.uid }?.partner
+                    ?: discoverablePeople.firstOrNull { it.uid == n.uid }
+                if (p != null) merged[p.uid] = p
+            }
+        activePeople.forEach { merged.putIfAbsent(it.uid, it) }
         allChats.mapNotNull { it.partner }
             .filter { !blockedUids.contains(it.uid) }
             .forEach { merged.putIfAbsent(it.uid, it) }
@@ -186,11 +288,15 @@ fun ChatListScreen(
 
     val navBg = Color(0xFF061124)
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .testTag("chat_list_screen")
-            .background(ObsidianNavy)
+            .background(ObsidianNavy),
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
             .statusBarsPadding(),
     ) {
         OfflineBanner(visible = !isOnline)
@@ -235,19 +341,43 @@ fun ChatListScreen(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            IconButton(
-                onClick = {
-                    bottomTab = HomeBottomTab.PEOPLE
-                    searchOpen = true
-                },
-                modifier = Modifier.testTag("chatlist_new_chat_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.cd_new_chat),
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp),
-                )
+            Box {
+                IconButton(
+                    onClick = { showAddMenu = true },
+                    modifier = Modifier.testTag("chatlist_new_chat_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.cd_new_chat),
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = showAddMenu,
+                    onDismissRequest = { showAddMenu = false },
+                    containerColor = CardNavy,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("New Chat", color = Color.White) },
+                        leadingIcon = { Icon(Icons.Rounded.PersonSearch, contentDescription = null, tint = BerryNeonCyan) },
+                        onClick = {
+                            showAddMenu = false
+                            bottomTab = HomeBottomTab.PEOPLE
+                            searchOpen = true
+                        },
+                        modifier = Modifier.testTag("menu_new_chat"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Create Group", color = Color.White) },
+                        leadingIcon = { Icon(Icons.Rounded.GroupAdd, contentDescription = stringResource(R.string.cd_create_group), tint = BerryNeonCyan) },
+                        onClick = {
+                            showAddMenu = false
+                            showCreateGroup = true
+                        },
+                        modifier = Modifier.testTag("menu_create_group"),
+                    )
+                }
             }
         }
 
@@ -314,12 +444,12 @@ fun ChatListScreen(
             }
         }
 
-        // Underline Tabs: Chats | Active (N) •
+        // Underline Tabs: Chats | Groups | Active (N) •
         if (bottomTab != HomeBottomTab.PEOPLE && searchQuery.isBlank()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 12.dp),
             ) {
                 SubTabItem(
                     label = "Chats",
@@ -329,6 +459,15 @@ fun ChatListScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("tab_chats"),
+                )
+                SubTabItem(
+                    label = if (groups.isNotEmpty()) "Groups (${groups.size})" else "Groups",
+                    selected = subTab == HomeSubTab.GROUPS,
+                    showGreenDot = false,
+                    onClick = { subTab = HomeSubTab.GROUPS },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tab_groups"),
                 )
                 SubTabItem(
                     label = "Active (${activePeople.size})",
@@ -348,7 +487,7 @@ fun ChatListScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 84.dp),
         ) {
             when {
                 searchQuery.isNotBlank() -> {
@@ -376,6 +515,19 @@ fun ChatListScreen(
                             )
                         }
                     }
+                    if (filteredGroups.isNotEmpty()) {
+                        item(key = "groups_search_header") {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            DarkSectionLabel("GROUPS")
+                        }
+                        items(filteredGroups, key = { "fgrp_${it.id}" }) { group ->
+                            DarkGroupRow(
+                                group = group,
+                                myUid = myProfile.uid,
+                                onClick = { onOpenGroup(group.id) },
+                            )
+                        }
+                    }
                     if (filteredChats.isNotEmpty()) {
                         item(key = "chats_header") {
                             Spacer(modifier = Modifier.height(6.dp))
@@ -394,25 +546,107 @@ fun ChatListScreen(
                 }
 
                 bottomTab == HomeBottomTab.PEOPLE -> {
-                    item(key = "people_title") {
-                        DarkSectionLabel("PEOPLE ON BERRY CHAT (${discoverablePeople.size})")
+                    if (incomingRequests.isNotEmpty()) {
+                        item(key = "incoming_req_header") {
+                            DarkSectionLabel("FRIEND REQUESTS (${incomingRequests.size})")
+                        }
+                        items(incomingRequests, key = { "req_${it.id}" }) { req ->
+                            val senderUid = req.fromUid
+                            val sender = profileCache[senderUid]
+                                ?: discoverablePeople.firstOrNull { it.uid == senderUid }
+                                ?: allChats.firstOrNull { it.partnerUid == senderUid }?.partner
+                            DarkFriendRequestRow(
+                                uid = senderUid,
+                                profile = sender,
+                                onAccept = { onAcceptFriendRequest(senderUid) },
+                                onDecline = { onRemoveFriendOrRequest(senderUid, "Friend request declined") },
+                                onOpenProfile = { onOpenUserProfile(senderUid) },
+                            )
+                        }
                     }
-                    if (discoverablePeople.isEmpty()) {
+                    if (friendProfiles.isNotEmpty()) {
+                        item(key = "friends_header") {
+                            DarkSectionLabel("FRIENDS (${friendProfiles.size})")
+                        }
+                        items(friendProfiles, key = { "fr_${it.uid}" }) { user ->
+                            DarkPersonRow(
+                                profile = user,
+                                isBlocked = false,
+                                relation = FriendRelation.FRIENDS,
+                                onFriendAction = { onOpenChat(user.uid) },
+                                onMessage = { onOpenChat(user.uid) },
+                                onMore = { onOpenUserMenu(user.uid, user, conversationPartnerIds.contains(user.uid)) },
+                            )
+                        }
+                    }
+                    val discoverOthers = discoverablePeople.filter { !friendUids.contains(it.uid) }
+                    item(key = "people_title") {
+                        DarkSectionLabel("PEOPLE ON BERRY CHAT (${discoverOthers.size})")
+                    }
+                    if (discoverOthers.isEmpty()) {
                         item(key = "people_none") {
                             Text(
-                                text = "No discoverable users yet. Search by exact @username above or invite friends with your @${myProfile.username}.",
+                                text = "No new discoverable users yet. Search by exact @username above or invite friends with your @${myProfile.username}.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InkMutedBlue,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                             )
                         }
                     } else {
-                        items(discoverablePeople, key = { "dir_${it.uid}" }) { user ->
+                        items(discoverOthers, key = { "dir_${it.uid}" }) { user ->
+                            val rel = relationFor(user.uid)
                             DarkPersonRow(
                                 profile = user,
                                 isBlocked = blockedUids.contains(user.uid),
+                                relation = rel,
+                                onFriendAction = {
+                                    when (rel) {
+                                        FriendRelation.NONE -> onSendFriendRequest(user.uid)
+                                        FriendRelation.INCOMING -> onAcceptFriendRequest(user.uid)
+                                        FriendRelation.OUTGOING -> onRemoveFriendOrRequest(user.uid, "Request cancelled")
+                                        FriendRelation.FRIENDS -> onOpenChat(user.uid)
+                                    }
+                                },
                                 onMessage = { onOpenChat(user.uid) },
                                 onMore = { onOpenUserMenu(user.uid, user, conversationPartnerIds.contains(user.uid)) },
+                            )
+                        }
+                    }
+                }
+
+                subTab == HomeSubTab.GROUPS -> {
+                    if (groups.isEmpty()) {
+                        item(key = "groups_empty") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp, vertical = 56.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = "No groups yet. Create one to chat with friends together.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = InkMutedBlue,
+                                )
+                                Button(
+                                    onClick = { showCreateGroup = true },
+                                    shape = RoundedCornerShape(50),
+                                    colors = ButtonDefaults.buttonColors(containerColor = BerryBlue),
+                                    modifier = Modifier.testTag("empty_create_group_button"),
+                                ) {
+                                    Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Create Group")
+                                }
+                            }
+                        }
+                    } else {
+                        items(groups, key = { "grp_${it.id}" }) { group ->
+                            DarkGroupRow(
+                                group = group,
+                                myUid = myProfile.uid,
+                                onClick = { onOpenGroup(group.id) },
                             )
                         }
                     }
@@ -447,15 +681,24 @@ fun ChatListScreen(
                 }
 
                 else -> {
-                    // Active/Contacts Horizontal Strip on Home tab (matching mockup)
+                    // Notes & Active Horizontal Strip on Home tab
                     if (bottomTab == HomeBottomTab.HOME) {
                         item(key = "active_strip") {
                             DarkActiveStrip(
+                                myProfile = myProfile,
+                                myNote = notes[myProfile.uid]?.takeIf { it.isActive() },
+                                notes = notes,
                                 people = stripPeople,
-                                onAddOrProfile = onOpenOwnProfile,
+                                onEditMyNote = { showNoteComposer = true },
+                                onViewNote = { profile, note -> viewingNote = profile to note },
                                 onOpenChat = onOpenChat,
                             )
                         }
+                    }
+
+                    // Pinned Naim AI Assistant Row
+                    item(key = "pinned_naim_ai") {
+                        DarkNaimAiRow(onClick = onOpenNaimAi)
                     }
 
                     when (chatItemsState) {
@@ -496,7 +739,7 @@ fun ChatListScreen(
                         }
 
                         is LoadState.Success -> {
-                            if (allChats.isEmpty()) {
+                            if (unifiedEntries.isEmpty()) {
                                 item(key = "empty_card") {
                                     DarkEmptyChatsCard(
                                         username = myProfile.username,
@@ -524,14 +767,29 @@ fun ChatListScreen(
                                     }
                                 }
                             } else {
-                                items(allChats, key = { it.conversation.id }) { item ->
-                                    DarkConversationRow(
-                                        item = item,
-                                        myUid = myProfile.uid,
-                                        isSelected = item.partnerUid == selectedPartnerUid,
-                                        onClick = { onOpenChat(item.partnerUid) },
-                                        onLongClick = { onOpenUserMenu(item.partnerUid, item.partner, true) },
-                                    )
+                                items(
+                                    items = unifiedEntries,
+                                    key = { entry ->
+                                        when (entry) {
+                                            is UnifiedChatEntry.Dm -> "dm_${entry.item.conversation.id}"
+                                            is UnifiedChatEntry.Group -> "grp_${entry.group.id}"
+                                        }
+                                    },
+                                ) { entry ->
+                                    when (entry) {
+                                        is UnifiedChatEntry.Dm -> DarkConversationRow(
+                                            item = entry.item,
+                                            myUid = myProfile.uid,
+                                            isSelected = entry.item.partnerUid == selectedPartnerUid,
+                                            onClick = { onOpenChat(entry.item.partnerUid) },
+                                            onLongClick = { onOpenUserMenu(entry.item.partnerUid, entry.item.partner, true) },
+                                        )
+                                        is UnifiedChatEntry.Group -> DarkGroupRow(
+                                            group = entry.group,
+                                            myUid = myProfile.uid,
+                                            onClick = { onOpenGroup(entry.group.id) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -569,7 +827,7 @@ fun ChatListScreen(
                 label = "People",
                 icon = if (bottomTab == HomeBottomTab.PEOPLE) Icons.Rounded.Groups else Icons.Rounded.Group,
                 selected = bottomTab == HomeBottomTab.PEOPLE,
-                badgeCount = 0,
+                badgeCount = incomingCount,
                 onClick = { bottomTab = HomeBottomTab.PEOPLE },
                 modifier = Modifier
                     .weight(1f)
@@ -600,6 +858,56 @@ fun ChatListScreen(
                     .testTag("chatlist_settings_button"),
             )
         }
+    }
+
+        // Floating Naim AI Orb FAB above bottom nav
+        Surface(
+            onClick = onOpenNaimAi,
+            shape = CircleShape,
+            color = Color(0xFF0A162E),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 18.dp, bottom = 78.dp)
+                .size(56.dp)
+                .testTag("naim_ai_fab"),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                NaimAiOrb(size = 44.dp)
+            }
+        }
+    }
+
+    if (showNoteComposer) {
+        val currentText = notes[myProfile.uid]?.takeIf { it.isActive() }?.text.orEmpty()
+        NoteComposerDialog(
+            currentText = currentText,
+            onSave = onSaveNote,
+            onDelete = if (currentText.isNotBlank()) onDeleteNote else null,
+            onDismiss = { showNoteComposer = false },
+        )
+    }
+
+    viewingNote?.let { (author, note) ->
+        NoteViewerSheet(
+            author = author,
+            note = note,
+            onSendReply = { reply -> onReplyToNote(note.uid, note.text, reply) },
+            onDismiss = { viewingNote = null },
+        )
+    }
+
+    if (showCreateGroup) {
+        CreateGroupSheet(
+            candidates = groupCandidates,
+            isBusy = isSocialBusy,
+            onCreate = { name, photo, members ->
+                showCreateGroup = false
+                onCreateGroup(name, photo, members)
+            },
+            onDismiss = { showCreateGroup = false },
+        )
     }
 }
 
@@ -652,49 +960,58 @@ private fun SubTabItem(
 
 @Composable
 private fun DarkActiveStrip(
+    myProfile: PublicProfile,
+    myNote: UserNote?,
+    notes: Map<String, UserNote>,
     people: List<PublicProfile>,
-    onAddOrProfile: () -> Unit,
+    onEditMyNote: () -> Unit,
+    onViewNote: (PublicProfile, UserNote) -> Unit,
     onOpenChat: (String) -> Unit,
 ) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "me_plus") {
+        item(key = "me_note") {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(66.dp)
-                    .clickable(onClick = onAddOrProfile)
-                    .testTag("strip_my_profile"),
+                    .width(74.dp)
+                    .clickable(onClick = onEditMyNote)
+                    .testTag("strip_my_note"),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .shadow(12.dp, CircleShape, ambientColor = BerryNeonCyan, spotColor = BerryBlue)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(BerryMessengerStart, BerryMessengerEnd)))
-                        .border(2.dp, BerryNeonCyan.copy(alpha = 0.7f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
+                NoteBubblePill(
+                    text = myNote?.text ?: "Note…",
+                    isPlaceholder = myNote == null,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(contentAlignment = Alignment.BottomEnd) {
+                    BerryAvatar(
+                        photoData = myProfile.photoData,
+                        displayName = myProfile.fullName,
+                        size = 56.dp,
+                        showOnline = false,
+                        borderColor = ObsidianNavy,
+                    )
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(20.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.92f)),
+                            .background(BerryBlue)
+                            .border(2.dp, ObsidianNavy, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Your profile",
-                            tint = BerryBlue,
-                            modifier = Modifier.size(30.dp),
+                            contentDescription = stringResource(R.string.cd_leave_note),
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp),
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
-                    text = "Your Profile",
+                    text = "Your Note",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = Color.White,
                     maxLines = 1,
@@ -704,20 +1021,33 @@ private fun DarkActiveStrip(
         }
         items(people, key = { "strip_${it.uid}" }) { person ->
             val isOnlineNow = person.online && person.showOnlineStatus
+            val activeNote = notes[person.uid]?.takeIf { it.isActive() }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(64.dp)
-                    .clickable { onOpenChat(person.uid) },
+                    .width(74.dp)
+                    .clickable {
+                        if (activeNote != null) onViewNote(person, activeNote)
+                        else onOpenChat(person.uid)
+                    },
             ) {
+                if (activeNote != null) {
+                    NoteBubblePill(text = activeNote.text, isPlaceholder = false)
+                } else {
+                    Spacer(modifier = Modifier.height(26.dp))
+                }
+                Spacer(modifier = Modifier.height(2.dp))
                 Box(
                     modifier = Modifier
-                        .size(62.dp)
+                        .size(58.dp)
                         .border(
                             width = 2.dp,
                             brush = Brush.linearGradient(
-                                if (isOnlineNow) listOf(BerryNeonCyan, BerryBlue)
-                                else listOf(DarkBorder, DarkBorder),
+                                when {
+                                    activeNote != null -> listOf(Color(0xFFA855F7), BerryNeonCyan)
+                                    isOnlineNow -> listOf(BerryNeonCyan, BerryBlue)
+                                    else -> listOf(DarkBorder, DarkBorder)
+                                },
                             ),
                             shape = CircleShape,
                         )
@@ -727,7 +1057,7 @@ private fun DarkActiveStrip(
                     BerryAvatar(
                         photoData = person.photoData,
                         displayName = person.fullName,
-                        size = 54.dp,
+                        size = 50.dp,
                         showOnline = isOnlineNow,
                         borderColor = ObsidianNavy,
                     )
@@ -754,6 +1084,30 @@ private fun DarkActiveStrip(
     }
 }
 
+@Composable
+private fun NoteBubblePill(text: String, isPlaceholder: Boolean) {
+    Surface(
+        color = if (isPlaceholder) CardNavy else Color(0xFF1A2F5A),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = if (isPlaceholder) DarkBorder else BerryNeonCyan.copy(alpha = 0.45f),
+        ),
+        modifier = Modifier
+            .heightIn(min = 24.dp)
+            .widthIn(max = 74.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = if (isPlaceholder) InkMutedBlue else Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DarkConversationRow(
@@ -765,7 +1119,8 @@ private fun DarkConversationRow(
 ) {
     val conv = item.conversation
     val partner = item.partner
-    val name = partner?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val rawName = partner?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val name = conv.displayNameFor(item.partnerUid, rawName)
     val unread = conv.unreadCountFor(myUid)
     val isUnread = unread > 0L
     val isTyping = conv.partnerTyping(myUid)
@@ -823,6 +1178,7 @@ private fun DarkConversationRow(
                 } else {
                     val icon = when (conv.lastMessageType) {
                         MessageType.IMAGE -> Icons.Rounded.Image
+                        MessageType.VIDEO -> Icons.Rounded.Videocam
                         MessageType.VOICE -> Icons.Rounded.Mic
                         MessageType.FILE -> Icons.Rounded.AttachFile
                         MessageType.DELETED -> Icons.Rounded.Block
@@ -897,6 +1253,8 @@ private fun DarkConversationRow(
 private fun DarkPersonRow(
     profile: PublicProfile,
     isBlocked: Boolean,
+    relation: FriendRelation? = null,
+    onFriendAction: (() -> Unit)? = null,
     onMessage: () -> Unit,
     onMore: () -> Unit,
 ) {
@@ -932,16 +1290,47 @@ private fun DarkPersonRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        val pillLabel = when {
+            isBlocked -> "Blocked"
+            relation == FriendRelation.NONE -> "Add"
+            relation == FriendRelation.INCOMING -> "Accept"
+            relation == FriendRelation.OUTGOING -> "Requested"
+            else -> "Message"
+        }
+        val pillBg = when {
+            relation == FriendRelation.NONE || relation == FriendRelation.INCOMING -> BerryBlue
+            relation == FriendRelation.OUTGOING -> CardNavy
+            else -> BerryBlue.copy(alpha = 0.2f)
+        }
+        val pillFg = when {
+            relation == FriendRelation.NONE || relation == FriendRelation.INCOMING -> Color.White
+            relation == FriendRelation.OUTGOING -> InkMutedBlue
+            else -> BerryNeonCyan
+        }
         Surface(
-            color = BerryBlue.copy(alpha = 0.2f),
+            onClick = {
+                if (!isBlocked) {
+                    if (onFriendAction != null && relation != null && relation != FriendRelation.FRIENDS) {
+                        onFriendAction()
+                    } else {
+                        onMessage()
+                    }
+                }
+            },
+            color = pillBg,
             shape = RoundedCornerShape(50),
+            modifier = Modifier.heightIn(min = 48.dp),
         ) {
-            Text(
-                text = "Message",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = BerryNeonCyan,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = pillLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = pillFg,
+                )
+            }
         }
         IconButton(onClick = onMore) {
             Icon(
@@ -950,6 +1339,242 @@ private fun DarkPersonRow(
                 tint = InkMutedBlue,
                 modifier = Modifier.size(19.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun DarkFriendRequestRow(
+    uid: String,
+    profile: PublicProfile?,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onOpenProfile: () -> Unit,
+) {
+    val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenProfile)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("friend_request_row_$uid"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BerryAvatar(
+            photoData = profile?.photoData,
+            displayName = name,
+            size = 48.dp,
+            showOnline = profile?.online == true && profile.showOnlineStatus,
+            borderColor = ObsidianNavy,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (!profile?.username.isNullOrBlank()) "@${profile?.username}" else "Wants to be friends",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkMutedBlue,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                onClick = onAccept,
+                color = BerryBlue,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("accept_friend_$uid"),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                    Text(
+                        text = "Accept",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                }
+            }
+            Surface(
+                onClick = onDecline,
+                color = CardNavy,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("decline_friend_$uid"),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                    Text(
+                        text = "Decline",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = InkMutedBlue,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DarkNaimAiRow(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("pinned_naim_ai_row"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(54.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            NaimAiOrb(size = 48.dp)
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Naim AI",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = stringResource(R.string.cd_naim_ai),
+                    tint = BerryNeonCyan,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Text(
+                text = "Ask anything or share a photo ✨",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkMutedBlue,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Surface(
+            color = BerryNeonCyan.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(50),
+        ) {
+            Text(
+                text = "AI",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = BerryNeonCyan,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DarkGroupRow(
+    group: GroupChat,
+    myUid: String,
+    onClick: () -> Unit,
+) {
+    val unread = group.unreadCountFor(myUid)
+    val isUnread = unread > 0L
+    val senderPrefix = when {
+        group.lastMessageType == MessageType.DELETED -> ""
+        group.lastSenderUid == myUid -> "You: "
+        !group.lastSenderName.isNullOrBlank() -> "${group.lastSenderName.substringBefore(" ")}: "
+        else -> ""
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("group_row_${group.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BerryAvatar(
+            photoData = group.photoData,
+            displayName = group.name.ifBlank { "Group" },
+            size = 54.dp,
+            showOnline = false,
+            borderColor = ObsidianNavy,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = group.name.ifBlank { "Group Chat" },
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = formatChatListTime(group.lastMessageAt ?: group.updatedAt),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = InkMutedBlue,
+                )
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val icon = when (group.lastMessageType) {
+                    MessageType.IMAGE -> Icons.Rounded.Image
+                    MessageType.VIDEO -> Icons.Rounded.Videocam
+                    MessageType.VOICE -> Icons.Rounded.Mic
+                    MessageType.FILE -> Icons.Rounded.AttachFile
+                    MessageType.DELETED -> Icons.Rounded.Block
+                    else -> null
+                }
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = InkMutedBlue, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                val preview = if (group.lastMessageText.isBlank()) {
+                    "${group.memberUids.size} members"
+                } else {
+                    "$senderPrefix${group.lastMessageText}"
+                }
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (isUnread) Color.White.copy(alpha = 0.94f) else InkMutedBlue,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isUnread) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .widthIn(min = 20.dp)
+                            .height(20.dp)
+                            .clip(CircleShape)
+                            .background(BerryBlue)
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (unread > 99) "99+" else unread.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
         }
     }
 }
