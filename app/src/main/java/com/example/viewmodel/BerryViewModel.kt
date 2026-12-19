@@ -20,6 +20,7 @@ import com.example.model.PublicProfile
 import com.example.model.buildConversationId
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -41,6 +42,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -91,8 +94,23 @@ class BerryViewModel(
     private var typingClearJob: Job? = null
     private var initialConvLoaded = false
     private val lastNotifiedStamp = mutableMapOf<String, Long>()
+    private val lastNotifiedText = mutableMapOf<String, String>()
+    private var isAppForeground = true
 
     private val _retryTick = MutableStateFlow(0)
+
+    fun setAppForeground(foreground: Boolean) {
+        isAppForeground = foreground
+    }
+
+    private fun isTransientError(e: Throwable): Boolean {
+        val fs = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException) ?: return false
+        return fs.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+            fs.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+            fs.code == FirebaseFirestoreException.Code.ABORTED ||
+            fs.code == FirebaseFirestoreException.Code.INTERNAL ||
+            fs.code == FirebaseFirestoreException.Code.UNKNOWN
+    }
 
     val myProfileState: StateFlow<LoadState<PublicProfile?>> = _retryTick
         .flatMapLatest {
@@ -130,6 +148,14 @@ class BerryViewModel(
     val conversationsState: StateFlow<LoadState<List<Conversation>>> = _retryTick
         .flatMapLatest {
             repository.observeConversations(myUid)
+                .retryWhen { cause, attempt ->
+                    if (isTransientError(cause) && attempt < 6) {
+                        delay(1_500L * (attempt + 1))
+                        true
+                    } else {
+                        false
+                    }
+                }
                 .onEach { list ->
                     list.forEach { conv ->
                         val partner = conv.partnerUid(myUid)
@@ -195,7 +221,16 @@ class BerryViewModel(
             } else {
                 val convId = buildConversationId(myUid, partnerUid)
                 repository.observeMessages(myUid, convId)
+                    .retryWhen { cause, attempt ->
+                        if (isTransientError(cause) && attempt < 6) {
+                            delay(1_500L * (attempt + 1))
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     .map<List<ChatMessage>, LoadState<List<ChatMessage>>> { LoadState.Success(it) }
+                    .onStart { emit(LoadState.Loading) }
                     .catch { e ->
                         if (e is CancellationException) {
                             val root = e.cause
@@ -533,16 +568,17 @@ class BerryViewModel(
     }
 
     fun markActiveChatRead(partnerUid: String, messages: List<ChatMessage>) {
-        val conv = activeConversation.value
         val convId = buildConversationId(myUid, partnerUid)
+        val conv = activeConversation.value?.takeIf { it.id == convId }
         val sendReceipts = myPrivateState.value?.readReceipts ?: true
         val hasUnread = (conv?.unreadCountFor(myUid) ?: 0L) > 0L
+        val scopedMessages = messages.filter { it.conversationId == convId }
         viewModelScope.launch {
             repository.markMessagesDeliveredAndSeen(
                 conversationId = convId,
                 myUid = myUid,
                 partnerUid = partnerUid,
-                messages = messages,
+                messages = scopedMessages,
                 sendReadReceipts = sendReceipts,
                 hasUnread = hasUnread,
             )
@@ -634,6 +670,7 @@ class BerryViewModel(
             list.forEach { conv ->
                 val stamp = conv.lastMessageAt?.toDate()?.time ?: 0L
                 lastNotifiedStamp[conv.id] = stamp
+                lastNotifiedText[conv.id] = conv.lastMessageText
             }
             return
         }
@@ -644,8 +681,11 @@ class BerryViewModel(
         for (conv in list) {
             val stamp = conv.lastMessageAt?.toDate()?.time ?: 0L
             val prev = lastNotifiedStamp[conv.id] ?: 0L
-            if (stamp <= prev) continue
+            val prevText = lastNotifiedText[conv.id]
+            val isNewer = stamp > prev || (stamp > 0L && stamp == prev && conv.lastMessageText != prevText)
+            if (!isNewer) continue
             lastNotifiedStamp[conv.id] = stamp
+            lastNotifiedText[conv.id] = conv.lastMessageText
 
             val partnerUid = conv.partnerUid(myUid)
             if (conv.lastSenderUid == myUid ||
@@ -655,15 +695,23 @@ class BerryViewModel(
             ) {
                 continue
             }
-            val senderName = _profileCache.value[partnerUid]?.fullName
-                ?: repository.getPublicProfileOnce(partnerUid)?.fullName
-                ?: "Berry Chat"
-            ChatNotificationHelper.showMessageNotification(
+            val senderName = conv.displayNameFor(
+                partnerUid,
+                _profileCache.value[partnerUid]?.fullName
+                    ?: repository.getPublicProfileOnce(partnerUid)?.fullName
+                    ?: "Berry Chat",
+            )
+            val preview = conv.lastMessageText.ifBlank { "New message" }
+            val posted = ChatNotificationHelper.showMessageNotification(
                 context = appContext,
                 conversationId = conv.id,
+                partnerUid = partnerUid,
                 senderName = senderName,
-                preview = conv.lastMessageText.ifBlank { "New message" },
+                preview = preview,
             )
+            if (!posted || isAppForeground) {
+                emitMessage("$senderName: ${preview.take(60)}")
+            }
         }
     }
 

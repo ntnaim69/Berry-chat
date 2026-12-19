@@ -15,6 +15,7 @@ private val Context.berryPrefsDataStore by preferencesDataStore(name = "berry_ch
 class LocalPrefsRepository(private val context: Context) {
     private val keyDarkMode = booleanPreferencesKey("dark_mode")
     private val keyRememberSession = booleanPreferencesKey("remember_session")
+    private val keyNotifPrompted = booleanPreferencesKey("notif_prompted")
 
     val prefs: Flow<LocalPrefs> = context.berryPrefsDataStore.data
         .catch { e ->
@@ -25,6 +26,7 @@ class LocalPrefsRepository(private val context: Context) {
             LocalPrefs(
                 darkMode = data[keyDarkMode] ?: false,
                 rememberSession = data[keyRememberSession] ?: true,
+                notifPrompted = data[keyNotifPrompted] ?: false,
             )
         }
 
@@ -34,5 +36,9 @@ class LocalPrefsRepository(private val context: Context) {
 
     suspend fun setRememberSession(enabled: Boolean) {
         context.berryPrefsDataStore.edit { it[keyRememberSession] = enabled }
+    }
+
+    suspend fun setNotifPrompted(prompted: Boolean) {
+        context.berryPrefsDataStore.edit { it[keyNotifPrompted] = prompted }
     }
 }

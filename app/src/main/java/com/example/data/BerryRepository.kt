@@ -20,6 +20,7 @@ import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -485,7 +486,13 @@ class BerryRepository(private val db: FirebaseFirestore) {
         }.take(400)
 
         return try {
-            val convSnap = convRef.get().await()
+            val convSnap = try {
+                convRef.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                convRef.get().await()
+            }
             val now = FieldValue.serverTimestamp()
             val batch = db.batch()
 
@@ -690,42 +697,54 @@ class BerryRepository(private val db: FirebaseFirestore) {
         hasUnread: Boolean,
     ) {
         val toUpdate = messages.filter { msg ->
-            msg.senderUid != myUid && (
+            msg.conversationId == conversationId &&
+                msg.senderUid != myUid && (
                 !msg.deliveredTo.contains(myUid) ||
                     (sendReadReceipts && !msg.seenBy.contains(myUid))
                 )
         }
         if (toUpdate.isEmpty() && !hasUnread) return
 
-        try {
-            val now = FieldValue.serverTimestamp()
-            val convRef = db.collection(COL_CONVERSATIONS).document(conversationId)
-            val batch = db.batch()
-            toUpdate.takeLast(40).forEach { msg ->
-                val updates = mutableMapOf<String, Any>("updatedAt" to now)
-                if (!msg.deliveredTo.contains(myUid)) {
-                    updates["deliveredTo"] = FieldValue.arrayUnion(myUid)
+        val now = FieldValue.serverTimestamp()
+        val convRef = db.collection(COL_CONVERSATIONS).document(conversationId)
+
+        if (toUpdate.isNotEmpty()) {
+            try {
+                val batch = db.batch()
+                toUpdate.takeLast(40).forEach { msg ->
+                    val updates = mutableMapOf<String, Any>("updatedAt" to now)
+                    if (!msg.deliveredTo.contains(myUid)) {
+                        updates["deliveredTo"] = FieldValue.arrayUnion(myUid)
+                    }
+                    if (sendReadReceipts && !msg.seenBy.contains(myUid)) {
+                        updates["seenBy"] = FieldValue.arrayUnion(myUid)
+                    }
+                    batch.update(convRef.collection(SUB_MESSAGES).document(msg.id), updates)
                 }
-                if (sendReadReceipts && !msg.seenBy.contains(myUid)) {
-                    updates["seenBy"] = FieldValue.arrayUnion(myUid)
+                batch.commit().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) {
+                    handleFirestoreError(e, OperationType.UPDATE, "$COL_CONVERSATIONS/$conversationId/$SUB_MESSAGES")
                 }
-                batch.update(convRef.collection(SUB_MESSAGES).document(msg.id), updates)
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.UPDATE, "$COL_CONVERSATIONS/$conversationId/$SUB_MESSAGES")
             }
-            if (hasUnread) {
-                batch.update(
-                    convRef,
-                    mapOf("unreadBy.$myUid" to 0L, "updatedAt" to now),
-                )
-            }
-            batch.commit().await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: FirebaseFirestoreException) {
-            if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) {
+        }
+
+        if (hasUnread) {
+            try {
+                convRef.update(mapOf("unreadBy.$myUid" to 0L, "updatedAt" to now)).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) {
+                    handleFirestoreError(e, OperationType.UPDATE, "$COL_CONVERSATIONS/$conversationId")
+                }
+            } catch (e: Exception) {
                 handleFirestoreError(e, OperationType.UPDATE, "$COL_CONVERSATIONS/$conversationId")
             }
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "$COL_CONVERSATIONS/$conversationId")
         }
     }
 

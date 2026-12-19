@@ -21,6 +21,8 @@ import com.example.model.GroupChat
 import com.example.model.LoadState
 import com.example.model.MessageType
 import com.example.model.UserNote
+import com.example.data.ChatNotificationHelper
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,7 +40,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -59,8 +65,47 @@ class BerrySocialViewModel(
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
 
-    val friendRequests: StateFlow<List<FriendRequest>> = socialRepo.observeFriendRequests(myUid)
-        .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+    private val _retryTick = MutableStateFlow(0)
+    private var initialGroupsLoaded = false
+    private val lastGroupNotifiedStamp = mutableMapOf<String, Long>()
+    private val lastGroupNotifiedText = mutableMapOf<String, String>()
+    private var notifyMessagesEnabled = true
+    private var blockedUidsSet: Set<String> = emptySet()
+    private var isAppForeground = true
+
+    fun updateNotificationPrefs(enabled: Boolean, blocked: Set<String>) {
+        notifyMessagesEnabled = enabled
+        blockedUidsSet = blocked
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        isAppForeground = foreground
+    }
+
+    fun retry() {
+        _retryTick.update { it + 1 }
+    }
+
+    private fun isTransientError(e: Throwable): Boolean {
+        val fs = (e as? FirebaseFirestoreException) ?: (e.cause as? FirebaseFirestoreException) ?: return false
+        return fs.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+            fs.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+            fs.code == FirebaseFirestoreException.Code.ABORTED ||
+            fs.code == FirebaseFirestoreException.Code.INTERNAL ||
+            fs.code == FirebaseFirestoreException.Code.UNKNOWN
+    }
+
+    val friendRequests: StateFlow<List<FriendRequest>> = _retryTick
+        .flatMapLatest {
+            socialRepo.observeFriendRequests(myUid)
+                .retryWhen { cause, attempt ->
+                    if (isTransientError(cause) && attempt < 6) {
+                        delay(1_500L * (attempt + 1))
+                        true
+                    } else false
+                }
+                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val friendUids: StateFlow<Set<String>> = friendRequests
@@ -80,12 +125,31 @@ class BerrySocialViewModel(
         .map { list -> list.filter { it.status == FriendStatus.PENDING && it.fromUid == myUid } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val notes: StateFlow<Map<String, UserNote>> = socialRepo.observeRecentNotes()
-        .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+    val notes: StateFlow<Map<String, UserNote>> = _retryTick
+        .flatMapLatest {
+            socialRepo.observeRecentNotes()
+                .retryWhen { cause, attempt ->
+                    if (isTransientError(cause) && attempt < 6) {
+                        delay(1_500L * (attempt + 1))
+                        true
+                    } else false
+                }
+                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    val groups: StateFlow<List<GroupChat>> = socialRepo.observeGroups(myUid)
-        .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+    val groups: StateFlow<List<GroupChat>> = _retryTick
+        .flatMapLatest {
+            socialRepo.observeGroups(myUid)
+                .retryWhen { cause, attempt ->
+                    if (isTransientError(cause) && attempt < 6) {
+                        delay(1_500L * (attempt + 1))
+                        true
+                    } else false
+                }
+                .onEach { list -> handleIncomingGroupNotifications(list) }
+                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _activeGroupId = MutableStateFlow<String?>(null)
@@ -95,13 +159,23 @@ class BerrySocialViewModel(
         if (id.isNullOrBlank()) null else list.firstOrNull { it.id == id }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val activeGroupMessages: StateFlow<LoadState<List<ChatMessage>>> = activeGroupId
+    val activeGroupMessages: StateFlow<LoadState<List<ChatMessage>>> = combine(
+        activeGroupId,
+        _retryTick,
+    ) { groupId, _ -> groupId }
         .flatMapLatest { groupId ->
             if (groupId.isNullOrBlank()) {
                 flowOf(LoadState.Success(emptyList()))
             } else {
                 socialRepo.observeGroupMessages(myUid, groupId)
+                    .retryWhen { cause, attempt ->
+                        if (isTransientError(cause) && attempt < 6) {
+                            delay(1_500L * (attempt + 1))
+                            true
+                        } else false
+                    }
                     .map<List<ChatMessage>, LoadState<List<ChatMessage>>> { LoadState.Success(it) }
+                    .onStart { emit(LoadState.Loading) }
                     .catch { e ->
                         if (e is CancellationException && e.cause == null) throw e
                         emit(LoadState.Error(e.message ?: "Unable to load group messages."))
@@ -142,23 +216,73 @@ class BerrySocialViewModel(
 
     init {
         viewModelScope.launch {
-            callRepo.observeCalls(myUid)
-                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
-                .collect { sessions ->
-                    if (currentCallId != null) return@collect
-                    val now = System.currentTimeMillis()
-                    val incoming = sessions.firstOrNull { call ->
-                        call.calleeUid == myUid &&
-                            call.status == CallStatus.RINGING &&
-                            !dismissedCallIds.contains(call.id) &&
-                            isCallFresh(call, now)
+            _retryTick.flatMapLatest {
+                callRepo.observeCalls(myUid)
+                    .retryWhen { cause, attempt ->
+                        if (isTransientError(cause) && attempt < 6) {
+                            delay(1_500L * (attempt + 1))
+                            true
+                        } else false
                     }
-                    if (incoming != null) {
-                        _activeCall.value = incoming
-                    } else if (_activeCall.value?.calleeUid == myUid && _activeCall.value?.status == CallStatus.RINGING) {
-                        _activeCall.value = null
-                    }
+                    .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+            }.collect { sessions ->
+                if (currentCallId != null) return@collect
+                val now = System.currentTimeMillis()
+                val incoming = sessions.firstOrNull { call ->
+                    call.calleeUid == myUid &&
+                        call.status == CallStatus.RINGING &&
+                        !dismissedCallIds.contains(call.id) &&
+                        isCallFresh(call, now)
                 }
+                if (incoming != null) {
+                    _activeCall.value = incoming
+                } else if (_activeCall.value?.calleeUid == myUid && _activeCall.value?.status == CallStatus.RINGING) {
+                    _activeCall.value = null
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingGroupNotifications(list: List<GroupChat>) {
+        if (!initialGroupsLoaded) {
+            initialGroupsLoaded = true
+            list.forEach { grp ->
+                lastGroupNotifiedStamp[grp.id] = grp.lastMessageAt?.toDate()?.time ?: 0L
+                lastGroupNotifiedText[grp.id] = grp.lastMessageText
+            }
+            return
+        }
+        if (!notifyMessagesEnabled) return
+
+        for (grp in list) {
+            val stamp = grp.lastMessageAt?.toDate()?.time ?: 0L
+            val prev = lastGroupNotifiedStamp[grp.id] ?: 0L
+            val prevText = lastGroupNotifiedText[grp.id]
+            val isNewer = stamp > prev || (stamp > 0L && stamp == prev && grp.lastMessageText != prevText)
+            if (!isNewer) continue
+            lastGroupNotifiedStamp[grp.id] = stamp
+            lastGroupNotifiedText[grp.id] = grp.lastMessageText
+
+            if (grp.lastSenderUid == myUid ||
+                grp.unreadCountFor(myUid) <= 0L ||
+                grp.id == _activeGroupId.value ||
+                blockedUidsSet.contains(grp.lastSenderUid)
+            ) {
+                continue
+            }
+            val senderName = grp.lastSenderName?.takeIf { it.isNotBlank() } ?: "Member"
+            val preview = grp.lastMessageText.ifBlank { "New message" }
+            val posted = ChatNotificationHelper.showGroupMessageNotification(
+                context = appContext,
+                groupId = grp.id,
+                groupName = grp.name,
+                senderName = senderName,
+                preview = preview,
+            )
+            if (!posted || isAppForeground) {
+                val grpLabel = grp.name.ifBlank { "Group" }
+                emit("$grpLabel • $senderName: ${preview.take(48)}")
+            }
         }
     }
 

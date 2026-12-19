@@ -195,8 +195,11 @@ fun GroupChatScreen(
 
     val messages = (messagesState as? LoadState.Success)?.data.orEmpty()
 
-    LaunchedEffect(group.id, messages.size) {
-        onMarkRead()
+    val unreadForMe = group.unreadCountFor(myUid)
+    LaunchedEffect(group.id, messages.lastOrNull()?.id, messages.size, unreadForMe) {
+        if (unreadForMe > 0L) {
+            onMarkRead()
+        }
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }

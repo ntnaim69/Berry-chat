@@ -289,11 +289,14 @@ fun PrivateChatScreen(
     val blockedByPartner = conversation?.blockedByUid(partnerUid) == true
     val blockedEither = isBlockedByMe || blockedByPartner || (conversation?.blockedByUid(myUid) == true)
 
-    LaunchedEffect(messages.size, partnerUid) {
+    val unreadForMe = conversation?.unreadCountFor(myUid) ?: 0L
+    LaunchedEffect(messages.lastOrNull()?.id, messages.size, partnerUid, unreadForMe, partnerTyping) {
         if (messages.isNotEmpty()) {
             onMarkRead(messages)
             val targetIdx = messages.lastIndex + (if (partnerTyping) 1 else 0)
             listState.animateScrollToItem(targetIdx.coerceAtLeast(0))
+        } else if (unreadForMe > 0L) {
+            onMarkRead(emptyList())
         }
     }
 

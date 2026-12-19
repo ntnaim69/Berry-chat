@@ -137,6 +137,7 @@ data class PendingSignUpDraft(
 data class LocalPrefs(
     val darkMode: Boolean = false,
     val rememberSession: Boolean = true,
+    val notifPrompted: Boolean = false,
 )
 
 data class EncodedMedia(

@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -111,6 +112,9 @@ private sealed interface PendingCallAction {
 fun BerryApp(
     localPrefs: LocalPrefsRepository,
     prefs: LocalPrefs,
+    pendingPartnerUid: String? = null,
+    pendingGroupId: String? = null,
+    onConsumeNotificationTarget: () -> Unit = {},
     onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
@@ -240,6 +244,9 @@ fun BerryApp(
                     isOnline = isOnline,
                     pendingDraft = pendingDraft,
                     onConsumeDraft = { pendingDraft = null },
+                    pendingPartnerUid = pendingPartnerUid,
+                    pendingGroupId = pendingGroupId,
+                    onConsumeNotificationTarget = onConsumeNotificationTarget,
                     onSystemBarsChanged = onSystemBarsChanged,
                 )
             }
@@ -256,6 +263,9 @@ private fun BerrySignedInApp(
     isOnline: Boolean,
     pendingDraft: PendingSignUpDraft?,
     onConsumeDraft: () -> Unit,
+    pendingPartnerUid: String?,
+    pendingGroupId: String?,
+    onConsumeNotificationTarget: () -> Unit,
     onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -400,11 +410,57 @@ private fun BerrySignedInApp(
         uids.filter { it.isNotBlank() && it != user.uid }.forEach { vm.ensureProfileObserved(it) }
     }
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ -> Unit }
+
+    LaunchedEffect(myProfileState, myPrivate?.notifyMessages, prefs.notifPrompted) {
+        val loaded = (myProfileState as? LoadState.Success)?.data
+        if (loaded == null || loaded.banned) return@LaunchedEffect
+        if (myPrivate?.notifyMessages == false) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ChatNotificationHelper.hasNotificationPermission(context)
+        ) {
+            val latestPrefs = runCatching { localPrefs.prefs.first() }.getOrDefault(prefs)
+            if (!latestPrefs.notifPrompted) {
+                localPrefs.setNotifPrompted(true)
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val blockedSetForNotif = remember(myPrivate?.blockedUids) {
+        myPrivate?.blockedUids?.toSet().orEmpty()
+    }
+    LaunchedEffect(myPrivate?.notifyMessages, blockedSetForNotif) {
+        socialVm.updateNotificationPrefs(
+            enabled = myPrivate?.notifyMessages ?: true,
+            blocked = blockedSetForNotif,
+        )
+    }
+
+    var wasOnline by remember { mutableStateOf(isOnline) }
+    LaunchedEffect(isOnline) {
+        if (!wasOnline && isOnline) {
+            vm.retry()
+            socialVm.retry()
+        }
+        wasOnline = isOnline
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> vm.setPresence(true)
-                Lifecycle.Event.ON_PAUSE -> vm.setPresence(false)
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.setPresence(true)
+                    vm.setAppForeground(true)
+                    socialVm.setAppForeground(true)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    vm.setPresence(false)
+                    vm.setAppForeground(false)
+                    socialVm.setAppForeground(false)
+                }
                 else -> Unit
             }
         }
@@ -431,6 +487,20 @@ private fun BerrySignedInApp(
             else -> BerryRoute.ChatList
         }
         route = BerryRoute.UserProfile(targetUid, startInEdit)
+    }
+
+    LaunchedEffect(myProfileState, pendingPartnerUid, pendingGroupId) {
+        val loaded = (myProfileState as? LoadState.Success)?.data
+        if (loaded == null || loaded.banned) return@LaunchedEffect
+        val targetPartner = pendingPartnerUid?.takeIf { it.isNotBlank() }
+        val targetGroup = pendingGroupId?.takeIf { it.isNotBlank() }
+        if (targetPartner != null) {
+            openChat(targetPartner)
+            onConsumeNotificationTarget()
+        } else if (targetGroup != null) {
+            openGroup(targetGroup)
+            onConsumeNotificationTarget()
+        }
     }
 
     Scaffold(

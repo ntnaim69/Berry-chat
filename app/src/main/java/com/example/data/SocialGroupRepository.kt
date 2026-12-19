@@ -19,6 +19,7 @@ import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -231,7 +232,13 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
 
         return try {
             val ref = db.collection(COL_CONVERSATIONS).document(convId)
-            val snap = ref.get().await()
+            val snap = try {
+                ref.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ref.get().await()
+            }
             val now = FieldValue.serverTimestamp()
             if (!snap.exists()) {
                 val payload = mutableMapOf<String, Any>(
@@ -297,7 +304,13 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
         }.take(400)
 
         return try {
-            val convSnap = convRef.get().await()
+            val convSnap = try {
+                convRef.get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                convRef.get().await()
+            }
             val now = FieldValue.serverTimestamp()
             val batch = db.batch()
             if (!convSnap.exists()) {
