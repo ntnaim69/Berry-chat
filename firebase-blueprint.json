@@ -11,9 +11,16 @@
         "username": { "type": "string", "description": "Unique lowercase username handle (3-24 chars)." },
         "bio": { "type": "string", "description": "Short profile bio (0-160 chars)." },
         "photoData": { "type": "string", "description": "Optional compact Base64 JPEG thumbnail or HTTPS URL (max 120000 chars)." },
+        "coverPreset": { "type": "string", "description": "Optional profile cover preset ID." },
+        "coverData": { "type": "string", "description": "Optional Base64 custom cover image." },
+        "coverOffsetX": { "type": "number", "description": "Optional horizontal drag offset (-1..1)." },
+        "coverOffsetY": { "type": "number", "description": "Optional vertical drag offset (-1..1)." },
+        "coverScale": { "type": "number", "description": "Optional cover zoom scale (1..3)." },
         "online": { "type": "boolean", "description": "Whether the user is currently active in the app." },
         "lastSeen": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity." },
         "showOnlineStatus": { "type": "boolean", "description": "Privacy toggle controlling visible online status." },
+        "showLastSeen": { "type": "boolean", "description": "Optional privacy toggle controlling visible last seen." },
+        "profileVisibility": { "type": "string", "enum": ["EVERYONE", "FRIENDS", "NOBODY"], "description": "Optional profile privacy setting." },
         "discoverable": { "type": "boolean", "description": "Privacy toggle controlling appearance in user search." },
         "banned": { "type": "boolean", "description": "Optional admin-only suspension flag enforced by Firestore rules." },
         "banReason": { "type": "string", "description": "Optional admin-only suspension reason (max 200 chars)." },
@@ -36,6 +43,9 @@
         "darkMode": { "type": "boolean", "description": "Dark Navy theme preference." },
         "rememberSession": { "type": "boolean", "description": "Allow silent Google auto sign-in on startup." },
         "blockedUids": { "type": "array", "description": "Bounded list (max 100) of blocked user UIDs." },
+        "fcmTokens": { "type": "array", "description": "Optional bounded list (max 10) of FCM registration tokens." },
+        "pinnedChatIds": { "type": "array", "description": "Optional bounded list (max 50) of pinned chat/group IDs." },
+        "archivedChatIds": { "type": "array", "description": "Optional bounded list (max 50) of archived chat/group IDs." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Immutable server creation timestamp." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
       },
@@ -162,9 +172,11 @@
       "type": "object",
       "properties": {
         "name": { "type": "string", "description": "Group name (1-60 chars)." },
+        "description": { "type": "string", "description": "Optional group description (0-300 chars)." },
         "photoData": { "type": "string", "description": "Optional Base64 JPEG group avatar (max 120000 chars)." },
         "creatorUid": { "type": "string", "description": "Immutable UID of the group creator." },
         "memberUids": { "type": "array", "description": "Current group member UIDs (1-30)." },
+        "adminUids": { "type": "array", "description": "Optional group admin UIDs (max 30)." },
         "lastMessageText": { "type": "string", "description": "Preview of the latest group message (0-400 chars)." },
         "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "VOICE", "FILE", "DELETED", "CALL"], "description": "Type of latest message." },
         "lastSenderUid": { "type": "string", "description": "UID of the sender of the latest message." },
@@ -229,6 +241,50 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
       },
       "required": ["facebookUrl", "instagramUrl", "tiktokUrl", "youtubeUrl", "telegramUrl", "whatsappNumber", "messengerUrl", "apkDownloadUrl", "announcement", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "LoginSession": {
+      "title": "LoginSession",
+      "description": "Owner-only active device session record.",
+      "type": "object",
+      "properties": {
+        "deviceName": { "type": "string" },
+        "platform": { "type": "string" },
+        "revoked": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceName", "platform", "revoked", "lastActiveAt", "createdAt"]
+    },
+    "StoryItem": {
+      "title": "StoryItem",
+      "description": "24-hour user story (text or image).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["TEXT", "IMAGE"] },
+        "text": { "type": "string" },
+        "imageData": { "type": "string" },
+        "bgPreset": { "type": "string" },
+        "viewerUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mediaType", "text", "bgPreset", "viewerUids", "createdAt", "updatedAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Moderation report submitted by a user.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "targetUid", "reason", "details", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -295,6 +351,18 @@
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
       "description": "Singleton public app config document (id: public) writable only by the verified admin."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LoginSession" },
+      "description": "Owner-only active login session records."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryItem" },
+      "description": "24-hour user stories readable by signed-in users."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "User moderation reports (reporter create/read own, admin manage)."
     }
   }
 }

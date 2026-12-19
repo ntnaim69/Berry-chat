@@ -24,12 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
@@ -453,9 +455,12 @@ fun GroupInfoSheet(
     profileCache: Map<String, PublicProfile>,
     addCandidates: List<PublicProfile>,
     onRename: (String) -> Unit,
+    onUpdateDescription: (String) -> Unit = {},
     onChangePhoto: (String?) -> Unit,
     onAddMembers: (List<String>) -> Unit,
     onRemoveMember: (String) -> Unit,
+    onToggleAdmin: (uid: String, makeAdmin: Boolean) -> Unit = { _, _ -> },
+    onOpenMedia: () -> Unit = {},
     onLeaveGroup: () -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
@@ -465,9 +470,12 @@ fun GroupInfoSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isCreator = group.creatorUid == myUid
+    val amAdmin = group.isAdmin(myUid)
 
     var showRenameDialog by remember { mutableStateOf(false) }
+    var showDescDialog by remember { mutableStateOf(false) }
     var renameDraft by remember(group.name) { mutableStateOf(group.name) }
+    var descDraft by remember(group.description) { mutableStateOf(group.description) }
     var showAddMembersDialog by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     val pendingAdd = remember { mutableStateListOf<String>() }
@@ -552,9 +560,35 @@ fun GroupInfoSheet(
                 }
             }
 
+            if (group.description.isNotBlank() || amAdmin) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = amAdmin) { showDescDialog = true }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = group.description.ifBlank { "Tap to add a group description…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (group.description.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (amAdmin) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = "Edit description",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = {
@@ -568,8 +602,22 @@ fun GroupInfoSheet(
                     shape = RoundedCornerShape(20.dp),
                 ) {
                     Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Member")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenMedia()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("group_media_button"),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Icon(Icons.Rounded.PermMedia, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Media", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
@@ -580,8 +628,8 @@ fun GroupInfoSheet(
                     shape = RoundedCornerShape(20.dp),
                 ) {
                     Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Customize")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Theme", maxLines = 1)
                 }
             }
 
@@ -604,9 +652,12 @@ fun GroupInfoSheet(
                     val profile = if (uid == myUid) myProfile else profileCache[uid]
                     val realName = profile?.fullName?.takeIf { it.isNotBlank() } ?: "Member"
                     val display = group.displayNameFor(uid, realName)
+                    val memberIsAdmin = group.isAdmin(uid)
                     val roleLabel = when {
                         uid == group.creatorUid && uid == myUid -> "Creator • You"
                         uid == group.creatorUid -> "Creator"
+                        memberIsAdmin && uid == myUid -> "Admin • You"
+                        memberIsAdmin -> "Admin"
                         uid == myUid -> "You"
                         else -> profile?.username?.let { "@$it" }.orEmpty()
                     }
@@ -640,11 +691,20 @@ fun GroupInfoSheet(
                                 Text(
                                     text = roleLabel,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (memberIsAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        if (isCreator && uid != myUid) {
+                        if (amAdmin && uid != myUid && uid != group.creatorUid) {
+                            IconButton(
+                                onClick = { onToggleAdmin(uid, !memberIsAdmin) },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = if (memberIsAdmin) "Remove admin" else "Make admin",
+                                    tint = if (memberIsAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             IconButton(onClick = { onRemoveMember(uid) }) {
                                 Icon(
                                     imageVector = Icons.Rounded.PersonRemove,
@@ -698,6 +758,34 @@ fun GroupInfoSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showDescDialog) {
+        AlertDialog(
+            onDismissRequest = { showDescDialog = false },
+            title = { Text("Group Description") },
+            text = {
+                OutlinedTextField(
+                    value = descDraft,
+                    onValueChange = { if (it.length <= 300) descDraft = it },
+                    placeholder = { Text("Describe what this group is about") },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateDescription(descDraft.trim())
+                        showDescDialog = false
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDescDialog = false }) { Text("Cancel") }
             },
         )
     }

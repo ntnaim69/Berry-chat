@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.EncodedMedia
 import com.example.model.LoadState
+import com.example.model.LoginSession
 import com.example.model.MessageType
 import com.example.model.PrivateUser
 import com.example.model.PublicProfile
@@ -21,6 +23,7 @@ import com.example.model.buildConversationId
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -98,6 +101,28 @@ class BerryViewModel(
     private var isAppForeground = true
 
     private val _retryTick = MutableStateFlow(0)
+    private var fcmSyncedForSession = false
+    private var sessionRegistered = false
+
+    private val _currentSessionId = MutableStateFlow("")
+    val currentSessionId: StateFlow<String> = _currentSessionId.asStateFlow()
+
+    val sessions: StateFlow<List<LoginSession>> = _retryTick
+        .flatMapLatest {
+            repository.observeSessions(myUid)
+                .onEach { list ->
+                    val cid = _currentSessionId.value
+                    if (cid.isNotBlank() && list.any { it.id == cid && it.revoked }) {
+                        emitMessage("This session was signed out remotely.")
+                        signOut(appContext)
+                    }
+                }
+                .catch { e ->
+                    if (e is CancellationException && e.cause == null) throw e
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun setAppForeground(foreground: Boolean) {
         isAppForeground = foreground
@@ -136,6 +161,14 @@ class BerryViewModel(
                         localPrefs.setDarkMode(user.darkMode)
                         localPrefs.setRememberSession(user.rememberSession)
                         user.blockedUids.forEach { ensureProfileObserved(it) }
+                        if (!fcmSyncedForSession) {
+                            fcmSyncedForSession = true
+                            syncFcmToken()
+                        }
+                        if (!sessionRegistered) {
+                            sessionRegistered = true
+                            registerCurrentSession()
+                        }
                     }
                 }
                 .catch { e ->
@@ -246,6 +279,9 @@ class BerryViewModel(
 
     init {
         refreshDiscoverable()
+        viewModelScope.launch {
+            _currentSessionId.value = localPrefs.getOrCreateSessionId()
+        }
         viewModelScope.launch {
             _searchQuery
                 .debounce(260)
@@ -391,11 +427,21 @@ class BerryViewModel(
     fun updateCoverBackground(
         coverPreset: String,
         coverData: String?,
+        coverOffsetX: Float = 0f,
+        coverOffsetY: Float = 0f,
+        coverScale: Float = 1f,
         onDone: () -> Unit = {},
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.updateCoverBackground(myUid, coverPreset, coverData)
+            val res = repository.updateCoverBackground(
+                uid = myUid,
+                coverPreset = coverPreset,
+                coverData = coverData,
+                coverOffsetX = coverOffsetX,
+                coverOffsetY = coverOffsetY,
+                coverScale = coverScale,
+            )
             _isBusy.value = false
             res.onSuccess {
                 emitMessage("Background updated")
@@ -453,10 +499,89 @@ class BerryViewModel(
         }
     }
 
+    fun setShowLastSeen(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updatePublicPrivacy(myUid, showLastSeen = enabled)
+                .onFailure { emitMessage(it.message ?: "Failed to update privacy setting.") }
+        }
+    }
+
+    fun setProfileVisibility(visibility: String) {
+        viewModelScope.launch {
+            repository.updatePublicPrivacy(myUid, profileVisibility = visibility)
+                .onFailure { emitMessage(it.message ?: "Failed to update privacy setting.") }
+        }
+    }
+
     fun setDiscoverable(enabled: Boolean) {
         viewModelScope.launch {
             repository.updatePublicPrivacy(myUid, discoverable = enabled)
                 .onFailure { emitMessage(it.message ?: "Failed to update privacy setting.") }
+        }
+    }
+
+    fun togglePinChat(chatId: String, pin: Boolean) {
+        viewModelScope.launch {
+            repository.setPinnedChat(myUid, chatId, pin)
+                .onSuccess { emitMessage(if (pin) "Chat pinned" else "Chat unpinned") }
+                .onFailure { emitMessage(it.message ?: "Could not update pin status.") }
+        }
+    }
+
+    fun toggleArchiveChat(chatId: String, archive: Boolean) {
+        viewModelScope.launch {
+            repository.setArchivedChat(myUid, chatId, archive)
+                .onSuccess { emitMessage(if (archive) "Chat archived" else "Chat unarchived") }
+                .onFailure { emitMessage(it.message ?: "Could not update archive status.") }
+        }
+    }
+
+    fun submitReport(targetUid: String, reason: String, details: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.submitReport(myUid, targetUid, reason, details)
+                .onSuccess {
+                    emitMessage("Report submitted. Thank you for keeping Berry Chat safe.")
+                    onDone()
+                }
+                .onFailure { emitMessage(it.message ?: "Could not submit report.") }
+        }
+    }
+
+    fun revokeSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.revokeSession(myUid, sessionId)
+                .onSuccess { emitMessage("Session signed out") }
+                .onFailure { emitMessage(it.message ?: "Could not sign out session.") }
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.deleteSession(myUid, sessionId)
+                .onSuccess { emitMessage("Session removed") }
+                .onFailure { emitMessage(it.message ?: "Could not remove session.") }
+        }
+    }
+
+    private fun syncFcmToken() {
+        viewModelScope.launch {
+            runCatching {
+                val token = FirebaseMessaging.getInstance().token.await()
+                if (token.isNotBlank()) {
+                    repository.addFcmToken(myUid, token)
+                }
+            }
+        }
+    }
+
+    private fun registerCurrentSession() {
+        viewModelScope.launch {
+            val sid = localPrefs.getOrCreateSessionId()
+            _currentSessionId.value = sid
+            val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }
+            val model = Build.MODEL.orEmpty()
+            val label = listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Android device" }
+            repository.upsertSession(myUid, sid, label)
         }
     }
 

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
@@ -41,11 +42,13 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonSearch
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -55,6 +58,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +99,7 @@ import com.example.model.GroupChat
 import com.example.model.LoadState
 import com.example.model.MessageType
 import com.example.model.PublicProfile
+import com.example.model.StoryItem
 import com.example.model.UserNote
 import com.example.ui.components.AnnouncementBanner
 import com.example.ui.components.BerryAvatar
@@ -108,6 +114,9 @@ import com.example.ui.components.NaimAiOrb
 import com.example.ui.components.NoteComposerDialog
 import com.example.ui.components.NoteViewerSheet
 import com.example.ui.components.OfflineBanner
+import com.example.ui.components.StoriesStrip
+import com.example.ui.components.StoryComposerDialog
+import com.example.ui.components.StoryViewerDialog
 import com.example.ui.components.formatChatListTime
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.BadgeRed
@@ -145,6 +154,9 @@ fun ChatListScreen(
     chatItemsState: LoadState<List<ChatListItem>>,
     groups: List<GroupChat> = emptyList(),
     notes: Map<String, UserNote> = emptyMap(),
+    stories: List<StoryItem> = emptyList(),
+    pinnedChatIds: Set<String> = emptySet(),
+    archivedChatIds: Set<String> = emptySet(),
     friendRequests: List<FriendRequest> = emptyList(),
     friendUids: Set<String> = emptySet(),
     incomingRequests: List<FriendRequest> = emptyList(),
@@ -160,9 +172,13 @@ fun ChatListScreen(
     onOpenChat: (String) -> Unit,
     onOpenGroup: (String) -> Unit = {},
     onOpenNaimAi: () -> Unit = {},
+    onOpenCallHistory: () -> Unit = {},
     onSaveNote: (String) -> Unit = {},
     onDeleteNote: () -> Unit = {},
     onReplyToNote: (authorUid: String, noteText: String, reply: String) -> Unit = { _, _, _ -> },
+    onCreateStory: (mediaType: String, text: String, imageData: String?, bgPreset: String) -> Unit = { _, _, _, _ -> },
+    onStoryViewed: (StoryItem) -> Unit = {},
+    onDeleteStory: (String) -> Unit = {},
     onCreateGroup: (name: String, photoData: String?, memberUids: List<String>) -> Unit = { _, _, _ -> },
     onSendFriendRequest: (String) -> Unit = {},
     onAcceptFriendRequest: (String) -> Unit = {},
@@ -186,6 +202,9 @@ fun ChatListScreen(
     var showNoteComposer by remember { mutableStateOf(false) }
     var viewingNote by remember { mutableStateOf<Pair<PublicProfile?, UserNote>?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
+    var showArchived by remember { mutableStateOf(false) }
+    var showStoryComposer by remember { mutableStateOf(false) }
+    var viewingStories by remember { mutableStateOf<List<StoryItem>?>(null) }
 
     LaunchedEffect(searchOpen) {
         if (searchOpen) {
@@ -201,9 +220,36 @@ fun ChatListScreen(
     }
     val incomingCount = incomingRequests.size.toLong()
 
-    val unifiedEntries = remember(allChats, groups) {
-        (allChats.map { UnifiedChatEntry.Dm(it) } + groups.map { UnifiedChatEntry.Group(it) })
-            .sortedByDescending { it.sortMs }
+    val allEntries = remember(allChats, groups) {
+        allChats.map { UnifiedChatEntry.Dm(it) } + groups.map { UnifiedChatEntry.Group(it) }
+    }
+    val archivedCount = remember(allEntries, archivedChatIds) {
+        allEntries.count { entry ->
+            val id = when (entry) {
+                is UnifiedChatEntry.Dm -> entry.item.conversation.id
+                is UnifiedChatEntry.Group -> entry.group.id
+            }
+            archivedChatIds.contains(id)
+        }
+    }
+    val unifiedEntries = remember(allEntries, pinnedChatIds, archivedChatIds, showArchived) {
+        allEntries
+            .filter { entry ->
+                val id = when (entry) {
+                    is UnifiedChatEntry.Dm -> entry.item.conversation.id
+                    is UnifiedChatEntry.Group -> entry.group.id
+                }
+                if (showArchived) archivedChatIds.contains(id) else !archivedChatIds.contains(id)
+            }
+            .sortedWith(
+                compareByDescending<UnifiedChatEntry> { entry ->
+                    val id = when (entry) {
+                        is UnifiedChatEntry.Dm -> entry.item.conversation.id
+                        is UnifiedChatEntry.Group -> entry.group.id
+                    }
+                    pinnedChatIds.contains(id)
+                }.thenByDescending { it.sortMs },
+            )
     }
 
     val filteredChats = remember(allChats, searchQuery) {
@@ -365,6 +411,12 @@ fun ChatListScreen(
                     .weight(1f)
                     .clickable(onClick = onOpenOwnProfile)
                     .testTag("chatlist_own_avatar_button"),
+            )
+            LiquidGlassIconButton(
+                icon = Icons.Rounded.History,
+                contentDescription = "Call history",
+                onClick = onOpenCallHistory,
+                modifier = Modifier.testTag("chatlist_call_history_button"),
             )
             LiquidGlassIconButton(
                 icon = Icons.Rounded.Search,
@@ -585,6 +637,7 @@ fun ChatListScreen(
                                 item = item,
                                 myUid = myProfile.uid,
                                 isSelected = item.partnerUid == selectedPartnerUid,
+                                isPinned = pinnedChatIds.contains(item.conversation.id),
                                 onClick = { onOpenChat(item.partnerUid) },
                                 onLongClick = { onOpenUserMenu(item.partnerUid, item.partner, true) },
                             )
@@ -743,9 +796,62 @@ fun ChatListScreen(
                         }
                     }
 
+                    // 24h Stories Strip
+                    item(key = "stories_strip") {
+                        StoriesStrip(
+                            myUid = myProfile.uid,
+                            myProfile = myProfile,
+                            stories = stories,
+                            profileCache = profileCache,
+                            onAddStoryClick = { showStoryComposer = true },
+                            onStoryGroupClick = { list -> viewingStories = list },
+                        )
+                    }
+
+                    // Archived chats toggle chip
+                    if (archivedCount > 0 || showArchived) {
+                        item(key = "archived_toggle") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilterChip(
+                                    selected = showArchived,
+                                    onClick = { showArchived = !showArchived },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Archive,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            if (showArchived) "Back to Chats ($archivedCount archived)"
+                                            else "Archived ($archivedCount)",
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = CardNavy,
+                                        labelColor = InkMutedBlue,
+                                        iconColor = BerryNeonCyan,
+                                        selectedContainerColor = BerryBlue.copy(alpha = 0.25f),
+                                        selectedLabelColor = Color.White,
+                                        selectedLeadingIconColor = BerryNeonCyan,
+                                    ),
+                                    modifier = Modifier.testTag("toggle_archived_chats_chip"),
+                                )
+                            }
+                        }
+                    }
+
                     // Pinned Naim AI Assistant Row
-                    item(key = "pinned_naim_ai") {
-                        DarkNaimAiRow(onClick = onOpenNaimAi)
+                    if (!showArchived) {
+                        item(key = "pinned_naim_ai") {
+                            DarkNaimAiRow(onClick = onOpenNaimAi)
+                        }
                     }
 
                     when (chatItemsState) {
@@ -828,6 +934,7 @@ fun ChatListScreen(
                                             item = entry.item,
                                             myUid = myProfile.uid,
                                             isSelected = entry.item.partnerUid == selectedPartnerUid,
+                                            isPinned = pinnedChatIds.contains(entry.item.conversation.id),
                                             onClick = { onOpenChat(entry.item.partnerUid) },
                                             onLongClick = { onOpenUserMenu(entry.item.partnerUid, entry.item.partner, true) },
                                         )
@@ -949,6 +1056,34 @@ fun ChatListScreen(
                 onCreateGroup(name, photo, members)
             },
             onDismiss = { showCreateGroup = false },
+        )
+    }
+
+    if (showStoryComposer) {
+        StoryComposerDialog(
+            isBusy = isSocialBusy,
+            onDismiss = { showStoryComposer = false },
+            onPostStory = { mediaType, text, imageData, bgPreset ->
+                showStoryComposer = false
+                onCreateStory(mediaType, text, imageData, bgPreset)
+            },
+        )
+    }
+
+    viewingStories?.let { list ->
+        val ownerUid = list.firstOrNull()?.uid.orEmpty()
+        val owner = if (ownerUid == myProfile.uid) myProfile else profileCache[ownerUid]
+        StoryViewerDialog(
+            myUid = myProfile.uid,
+            stories = list,
+            ownerProfile = owner,
+            onViewed = onStoryViewed,
+            onDeleteStory = { id ->
+                onDeleteStory(id)
+                val remaining = list.filterNot { it.id == id }
+                viewingStories = remaining.ifEmpty { null }
+            },
+            onDismiss = { viewingStories = null },
         )
     }
 }
@@ -1170,6 +1305,7 @@ private fun DarkConversationRow(
     item: ChatListItem,
     myUid: String,
     isSelected: Boolean,
+    isPinned: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1212,6 +1348,15 @@ private fun DarkConversationRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (isPinned) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Pinned",
+                        tint = BerryNeonCyan,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = formatChatListTime(conv.lastMessageAt),

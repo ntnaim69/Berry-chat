@@ -43,10 +43,13 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PersonSearch
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,8 +81,11 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.GoogleAuthHelper
 import com.example.model.AppConfig
+import com.example.model.LoginSession
 import com.example.model.PrivateUser
+import com.example.model.ProfileVisibility
 import com.example.model.PublicProfile
+import com.example.ui.components.ActiveSessionsSheet
 import com.example.ui.components.BerryAvatar
 import com.example.ui.components.Sha1DiagnosticBanner
 import com.example.ui.components.SocialLinksSheet
@@ -98,6 +104,8 @@ fun SettingsScreen(
     darkMode: Boolean,
     rememberSession: Boolean,
     blockedProfiles: List<Pair<String, PublicProfile?>>,
+    sessions: List<LoginSession> = emptyList(),
+    currentSessionId: String = "",
     appConfig: AppConfig = AppConfig.Default,
     onBack: () -> Unit,
     onEditProfile: () -> Unit,
@@ -106,9 +114,13 @@ fun SettingsScreen(
     onToggleRememberSession: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
     onToggleShowOnline: (Boolean) -> Unit,
+    onToggleShowLastSeen: (Boolean) -> Unit = {},
+    onSetProfileVisibility: (String) -> Unit = {},
     onToggleDiscoverable: (Boolean) -> Unit,
     onToggleReadReceipts: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
+    onRevokeSession: (String) -> Unit = {},
+    onDeleteSession: (String) -> Unit = {},
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit,
     onToast: (String) -> Unit,
@@ -125,6 +137,7 @@ fun SettingsScreen(
     var showNotifSheet by remember { mutableStateOf(false) }
     var showBlockedSheet by remember { mutableStateOf(false) }
     var showSecuritySheet by remember { mutableStateOf(false) }
+    var showSessionsSheet by remember { mutableStateOf(false) }
     var showSocialSheet by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -320,6 +333,14 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsCleanRow(
+                        icon = Icons.Rounded.PhoneAndroid,
+                        title = "Active Login Sessions",
+                        iconTint = BerryBlue,
+                        tag = "settings_sessions_row",
+                        onClick = { showSessionsSheet = true },
+                    )
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsCleanRow(
                         icon = Icons.Rounded.Security,
                         title = "Account Security",
                         iconTint = BerryBlue,
@@ -411,6 +432,14 @@ fun SettingsScreen(
                     onCheckedChange = onToggleShowOnline,
                 )
                 SheetSwitchRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = "Show Last Seen",
+                    subtitle = "Display when you were last active",
+                    checked = myProfile.showLastSeen,
+                    tag = "settings_last_seen_switch",
+                    onCheckedChange = onToggleShowLastSeen,
+                )
+                SheetSwitchRow(
                     icon = Icons.Rounded.PersonSearch,
                     title = "Appear in User Search",
                     subtitle = "Allow people to discover you by name",
@@ -426,6 +455,28 @@ fun SettingsScreen(
                     tag = "settings_read_receipts_switch",
                     onCheckedChange = onToggleReadReceipts,
                 )
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 8.dp))
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    Text(
+                        text = "Who can see my full profile",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onSurface,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            ProfileVisibility.EVERYONE to "Everyone",
+                            ProfileVisibility.FRIENDS to "Friends",
+                            ProfileVisibility.NOBODY to "Nobody",
+                        ).forEach { (value, label) ->
+                            FilterChip(
+                                selected = myProfile.profileVisibility == value,
+                                onClick = { onSetProfileVisibility(value) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -475,8 +526,25 @@ fun SettingsScreen(
                     tag = "settings_remember_switch",
                     onCheckedChange = onToggleRememberSession,
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Custom Berry message sound & call ringtone are active for incoming alerts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
             }
         }
+    }
+
+    if (showSessionsSheet) {
+        ActiveSessionsSheet(
+            sessions = sessions,
+            currentSessionId = currentSessionId,
+            onRevoke = onRevokeSession,
+            onDelete = onDeleteSession,
+            onDismiss = { showSessionsSheet = false },
+        )
     }
 
     if (showSocialSheet) {

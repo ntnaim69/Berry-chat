@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -94,6 +95,7 @@ import com.example.R
 import com.example.data.MediaCodecHelper
 import com.example.model.FriendRelation
 import com.example.model.PrivateUser
+import com.example.model.ProfileVisibility
 import com.example.model.PublicProfile
 import com.example.model.isValidUsernameFormat
 import com.example.model.normalizeUsername
@@ -102,6 +104,7 @@ import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.ProfileCoverBanner
 import com.example.ui.components.ProfileCoverSheet
+import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.BerryMessengerEnd
 import com.example.ui.theme.BerryMessengerStart
@@ -142,7 +145,15 @@ fun UserProfileScreen(
         photoData: String?,
         onDone: () -> Unit,
     ) -> Unit,
-    onSaveCoverBackground: (preset: String, coverData: String?, onDone: () -> Unit) -> Unit = { _, _, _ -> },
+    onSaveCoverBackground: (
+        preset: String,
+        coverData: String?,
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
+        onDone: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onReportUser: (reason: String, details: String) -> Unit = { _, _ -> },
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,6 +167,7 @@ fun UserProfileScreen(
 
     var showEditSheet by remember(startInEdit) { mutableStateOf(startInEdit && isSelf) }
     var showCoverSheet by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
     var editPhotoData by remember(profile?.photoData) { mutableStateOf(profile?.photoData) }
     var editPhotoChanged by remember { mutableStateOf(false) }
     var encodingPhoto by remember { mutableStateOf(false) }
@@ -194,10 +206,14 @@ fun UserProfileScreen(
     val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
     val handle = profile?.username.orEmpty()
     val statusText = if (profile != null) {
-        if (profile.online && profile.showOnlineStatus) "Online"
-        else formatLastSeen(profile.online, profile.showOnlineStatus, profile.lastSeen)
+        formatLastSeen(profile.online, profile.showOnlineStatus, profile.lastSeen, profile.showLastSeen)
     } else {
         "Offline"
+    }
+    val canViewFullProfile = isSelf || profile == null || when (profile.profileVisibility) {
+        ProfileVisibility.NOBODY -> false
+        ProfileVisibility.FRIENDS -> friendRelation == FriendRelation.FRIENDS
+        else -> true
     }
 
     Column(
@@ -219,6 +235,9 @@ fun UserProfileScreen(
                 ProfileCoverBanner(
                     coverPreset = profile?.coverPreset,
                     coverData = profile?.coverData,
+                    offsetX = profile?.coverOffsetX ?: 0f,
+                    offsetY = profile?.coverOffsetY ?: 0f,
+                    scale = profile?.coverScale ?: 1f,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -394,12 +413,23 @@ fun UserProfileScreen(
                     )
                 }
             }
-            if (!profile?.bio.isNullOrBlank()) {
+            if (canViewFullProfile && !profile?.bio.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = profile?.bio.orEmpty(),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = colors.onSurface,
+                )
+            } else if (!canViewFullProfile) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (profile?.profileVisibility == ProfileVisibility.FRIENDS) {
+                        "This profile is visible to friends only."
+                    } else {
+                        "This profile is private."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
 
@@ -576,16 +606,25 @@ fun UserProfileScreen(
                     onClick = { onToggleBlock(!isBlocked) },
                     tag = "profile_block_button",
                 )
+                ProfileMenuRow(
+                    icon = Icons.Rounded.Flag,
+                    title = "Report User",
+                    tint = colors.error,
+                    onClick = { showReportDialog = true },
+                    tag = "profile_report_button",
+                )
                 Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        ProfileDetailRow(Icons.Rounded.AlternateEmail, "Username", if (handle.isNotEmpty()) "@$handle" else "—")
-                        HorizontalDivider(color = colors.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
-                        ProfileDetailRow(Icons.Rounded.Info, "Status", statusText)
+                if (canViewFullProfile) {
+                    Surface(
+                        color = colors.surfaceContainerLow,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            ProfileDetailRow(Icons.Rounded.AlternateEmail, "Username", if (handle.isNotEmpty()) "@$handle" else "—")
+                            HorizontalDivider(color = colors.outlineVariant, modifier = Modifier.padding(vertical = 8.dp))
+                            ProfileDetailRow(Icons.Rounded.Info, "Status", statusText)
+                        }
                     }
                 }
             }
@@ -741,10 +780,24 @@ fun UserProfileScreen(
         ProfileCoverSheet(
             currentPreset = profile.coverPreset,
             currentCoverData = profile.coverData,
+            currentOffsetX = profile.coverOffsetX,
+            currentOffsetY = profile.coverOffsetY,
+            currentScale = profile.coverScale,
             isBusy = isBusy,
             onSave = onSaveCoverBackground,
             onError = onToast,
             onDismiss = { showCoverSheet = false },
+        )
+    }
+
+    if (showReportDialog && !isSelf) {
+        ReportUserDialog(
+            targetName = name,
+            onDismiss = { showReportDialog = false },
+            onSubmit = { reason, details ->
+                showReportDialog = false
+                onReportUser(reason, details)
+            },
         )
     }
 }

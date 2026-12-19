@@ -96,7 +96,18 @@ object ChatWallpaperId {
     const val FOREST_MIST = "FOREST_MIST"
     const val WARM_SAND = "WARM_SAND"
     const val AMOLED = "AMOLED"
+    const val ANIME_SAKURA = "ANIME_SAKURA"
+    const val ANIME_CYBER = "ANIME_CYBER"
+    const val ANIME_STARLIGHT = "ANIME_STARLIGHT"
+    const val ANIME_SUNSET = "ANIME_SUNSET"
+    const val ANIME_SPIRIT = "ANIME_SPIRIT"
     const val CUSTOM = "CUSTOM"
+
+    fun isAnime(id: String?): Boolean = id == ANIME_SAKURA ||
+        id == ANIME_CYBER ||
+        id == ANIME_STARLIGHT ||
+        id == ANIME_SUNSET ||
+        id == ANIME_SPIRIT
 }
 
 data class ChatWallpaperPreset(
@@ -104,6 +115,7 @@ data class ChatWallpaperPreset(
     val label: String,
     val colors: List<Color>,
     val isDark: Boolean,
+    val isAnimated: Boolean = false,
 )
 
 val ChatWallpapers: List<ChatWallpaperPreset> = listOf(
@@ -112,6 +124,41 @@ val ChatWallpapers: List<ChatWallpaperPreset> = listOf(
         label = "Default",
         colors = listOf(Color(0xFFF4F7FB), Color(0xFFEAF1FB)),
         isDark = false,
+    ),
+    ChatWallpaperPreset(
+        id = ChatWallpaperId.ANIME_SAKURA,
+        label = "Sakura ✨",
+        colors = listOf(Color(0xFF1E1336), Color(0xFF4A204E), Color(0xFF8C3B69)),
+        isDark = true,
+        isAnimated = true,
+    ),
+    ChatWallpaperPreset(
+        id = ChatWallpaperId.ANIME_CYBER,
+        label = "Tokyo Neon",
+        colors = listOf(Color(0xFF07071E), Color(0xFF1B0F47), Color(0xFF092A4A)),
+        isDark = true,
+        isAnimated = true,
+    ),
+    ChatWallpaperPreset(
+        id = ChatWallpaperId.ANIME_STARLIGHT,
+        label = "Moonlit",
+        colors = listOf(Color(0xFF04091E), Color(0xFF0F2152), Color(0xFF1A3A73)),
+        isDark = true,
+        isAnimated = true,
+    ),
+    ChatWallpaperPreset(
+        id = ChatWallpaperId.ANIME_SUNSET,
+        label = "Sky Dusk",
+        colors = listOf(Color(0xFF28123D), Color(0xFF8A2F5A), Color(0xFFE07A47)),
+        isDark = true,
+        isAnimated = true,
+    ),
+    ChatWallpaperPreset(
+        id = ChatWallpaperId.ANIME_SPIRIT,
+        label = "Spirit",
+        colors = listOf(Color(0xFF041A24), Color(0xFF0B3B4C), Color(0xFF146166)),
+        isDark = true,
+        isAnimated = true,
     ),
     ChatWallpaperPreset(
         id = ChatWallpaperId.MIDNIGHT_STARS,
@@ -275,9 +322,11 @@ data class UserNote(
 data class GroupChat(
     @DocumentId val id: String = "",
     val name: String = "",
+    val description: String = "",
     val photoData: String? = null,
     val creatorUid: String = "",
     val memberUids: List<String> = emptyList(),
+    val adminUids: List<String> = emptyList(),
     val lastMessageText: String = "",
     val lastMessageType: String = MessageType.TEXT,
     val lastSenderUid: String = "",
@@ -292,6 +341,8 @@ data class GroupChat(
     val updatedAt: Timestamp? = null,
 ) {
     fun unreadCountFor(uid: String): Long = unreadBy[uid] ?: 0L
+
+    fun isAdmin(uid: String): Boolean = uid == creatorUid || uid in adminUids
 
     fun displayNameFor(uid: String, fallback: String): String =
         nicknames[uid]?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
@@ -362,3 +413,52 @@ data class EncodedVideo(
 ) {
     val chunkCount: Int get() = chunks.size
 }
+
+@Keep
+@IgnoreExtraProperties
+data class StoryItem(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val mediaType: String = "TEXT",
+    val text: String = "",
+    val imageData: String? = null,
+    val bgPreset: String = "AURORA",
+    val viewerUids: List<String> = emptyList(),
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+) {
+    fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val stamp = (createdAt ?: updatedAt)?.toDate()?.time ?: nowMs
+        return (nowMs - stamp) < STORY_TTL_MS
+    }
+
+    companion object {
+        const val STORY_TTL_MS = 24L * 60L * 60L * 1000L
+        const val MEDIA_TEXT = "TEXT"
+        const val MEDIA_IMAGE = "IMAGE"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserReport(
+    @DocumentId val id: String = "",
+    val reporterUid: String = "",
+    val targetUid: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val status: String = "OPEN",
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LoginSession(
+    @DocumentId val id: String = "",
+    val deviceName: String = "",
+    val platform: String = "Android",
+    val revoked: Boolean = false,
+    val lastActiveAt: Timestamp? = null,
+    val createdAt: Timestamp? = null,
+)

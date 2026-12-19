@@ -1,8 +1,12 @@
 package com.example.data
 
 import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.projection.MediaProjection
 import android.os.Build
 import com.example.model.IceCandidateDoc
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,12 +28,16 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoCapturer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,7 +57,9 @@ class WebRtcCallManager(private val appContext: Context) {
     private var previousAudioMode: Int = AudioManager.MODE_NORMAL
     private var previousSpeaker: Boolean = false
     private var audioConfigured = false
+    private var audioFocusRequest: AudioFocusRequest? = null
 
+    private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var factory: PeerConnectionFactory? = null
     private var peerConnection: PeerConnection? = null
     private var audioSource: AudioSource? = null
@@ -57,6 +67,14 @@ class WebRtcCallManager(private val appContext: Context) {
     private var videoSource: VideoSource? = null
     private var videoCapturer: CameraVideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var videoSender: RtpSender? = null
+
+    // Screen share resources
+    private var screenCapturer: VideoCapturer? = null
+    private var screenTextureHelper: SurfaceTextureHelper? = null
+    private var screenVideoSource: VideoSource? = null
+    private var screenVideoTrack: VideoTrack? = null
+    private var savedCameraTrack: VideoTrack? = null
 
     private val pendingRemoteCandidates = CopyOnWriteArrayList<IceCandidate>()
     private val remoteDescriptionSet = AtomicBoolean(false)
@@ -74,6 +92,9 @@ class WebRtcCallManager(private val appContext: Context) {
     private val _isCameraEnabled = MutableStateFlow(false)
     val isCameraEnabled: StateFlow<Boolean> = _isCameraEnabled.asStateFlow()
 
+    private val _isScreenSharing = MutableStateFlow(false)
+    val isScreenSharing: StateFlow<Boolean> = _isScreenSharing.asStateFlow()
+
     private val _localVideoTrack = MutableStateFlow<VideoTrack?>(null)
     val localVideoTrack: StateFlow<VideoTrack?> = _localVideoTrack.asStateFlow()
 
@@ -89,9 +110,23 @@ class WebRtcCallManager(private val appContext: Context) {
                     .createInitializationOptions(),
             )
         }
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val adm = JavaAudioDeviceModule.builder(appContext)
+            .setAudioAttributes(audioAttrs)
+            .setUseHardwareAcousticEchoCanceler(true)
+            .setUseHardwareNoiseSuppressor(true)
+            .setUseStereoInput(false)
+            .setUseStereoOutput(false)
+            .createAudioDeviceModule()
+        audioDeviceModule = adm
+
         val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
         val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
         return PeerConnectionFactory.builder()
+            .setAudioDeviceModule(adm)
             .setVideoEncoderFactory(encoderFactory)
             .setVideoDecoderFactory(decoderFactory)
             .createPeerConnectionFactory()
@@ -107,7 +142,28 @@ class WebRtcCallManager(private val appContext: Context) {
             audioConfigured = true
         }
         runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT,
+                )
+            }
             am.mode = AudioManager.MODE_IN_COMMUNICATION
+            am.isMicrophoneMute = false
             applySpeaker(speakerDefault)
         }
     }
@@ -121,13 +177,34 @@ class WebRtcCallManager(private val appContext: Context) {
                         .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                     if (speaker != null) am.setCommunicationDevice(speaker)
                 } else {
-                    am.clearCommunicationDevice()
+                    val earpiece = am.availableCommunicationDevices
+                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                    if (earpiece != null) {
+                        am.setCommunicationDevice(earpiece)
+                    } else {
+                        am.clearCommunicationDevice()
+                    }
                 }
             } else {
                 @Suppress("DEPRECATION")
                 am.isSpeakerphoneOn = enabled
             }
             _isSpeakerOn.value = enabled
+        }
+    }
+
+    private fun handleRemoteMediaTrack(track: org.webrtc.MediaStreamTrack?) {
+        when (track) {
+            is AudioTrack -> {
+                runCatching {
+                    track.setEnabled(true)
+                    track.setVolume(1.0)
+                }
+            }
+            is VideoTrack -> {
+                runCatching { track.setEnabled(true) }
+                _remoteVideoTrack.value = track
+            }
         }
     }
 
@@ -176,26 +253,22 @@ class WebRtcCallManager(private val appContext: Context) {
                 }
 
                 override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+
                 override fun onAddStream(stream: MediaStream?) {
-                    val vt = stream?.videoTracks?.firstOrNull()
-                    if (vt != null) _remoteVideoTrack.value = vt
+                    stream?.audioTracks?.forEach { handleRemoteMediaTrack(it) }
+                    stream?.videoTracks?.firstOrNull()?.let { handleRemoteMediaTrack(it) }
                 }
+
                 override fun onRemoveStream(stream: MediaStream?) {}
                 override fun onDataChannel(dataChannel: DataChannel?) {}
                 override fun onRenegotiationNeeded() {}
 
                 override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {
-                    val track = receiver?.track()
-                    if (track is VideoTrack) {
-                        _remoteVideoTrack.value = track
-                    }
+                    handleRemoteMediaTrack(receiver?.track())
                 }
 
                 override fun onTrack(transceiver: RtpTransceiver?) {
-                    val track = transceiver?.receiver?.track()
-                    if (track is VideoTrack) {
-                        _remoteVideoTrack.value = track
-                    }
+                    handleRemoteMediaTrack(transceiver?.receiver?.track())
                 }
             },
         ) ?: run {
@@ -207,9 +280,13 @@ class WebRtcCallManager(private val appContext: Context) {
             mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
         }
         val aSource = pcf.createAudioSource(audioConstraints)
-        val aTrack = pcf.createAudioTrack("berry_audio_0", aSource).apply { setEnabled(true) }
+        val aTrack = pcf.createAudioTrack("berry_audio_0", aSource).apply {
+            setEnabled(true)
+            setVolume(1.0)
+        }
         audioSource = aSource
         localAudioTrack = aTrack
         pc.addTrack(aTrack, listOf("berry_stream"))
@@ -235,9 +312,10 @@ class WebRtcCallManager(private val appContext: Context) {
             surfaceTextureHelper = helper
             videoSource = vSource
             videoCapturer = capturer
+            savedCameraTrack = vTrack
             _localVideoTrack.value = vTrack
             _isCameraEnabled.value = true
-            pc.addTrack(vTrack, listOf("berry_stream"))
+            videoSender = pc.addTrack(vTrack, listOf("berry_stream"))
         }
     }
 
@@ -255,7 +333,10 @@ class WebRtcCallManager(private val appContext: Context) {
 
     private fun mediaConstraints(isVideo: Boolean) = MediaConstraints().apply {
         mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", isVideo.toString()))
+        mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+        if (!isVideo) {
+            optional.add(MediaConstraints.KeyValuePair("DtlsSrtpKeyAgreement", "true"))
+        }
     }
 
     fun startAsCaller(
@@ -370,10 +451,79 @@ class WebRtcCallManager(private val appContext: Context) {
         copy.forEach { runCatching { pc.addIceCandidate(it) } }
     }
 
+    fun startScreenShare(projectionData: Intent, onError: (String) -> Unit = {}) {
+        if (released.get() || _isScreenSharing.value) return
+        val pcf = factory ?: return
+        val pc = peerConnection ?: return
+        runCatching {
+            ScreenShareService.start(appContext)
+            val helper = SurfaceTextureHelper.create("BerryScreenShareThread", eglBase.eglBaseContext)
+            val capturer = ScreenCapturerAndroid(
+                projectionData,
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        stopScreenShare()
+                    }
+                },
+            )
+            val source = pcf.createVideoSource(true)
+            capturer.initialize(helper, appContext, source.capturerObserver)
+            val dm = appContext.resources.displayMetrics
+            val width = (dm.widthPixels.coerceAtMost(720) / 2) * 2
+            val height = (dm.heightPixels.coerceAtMost(1280) / 2) * 2
+            capturer.startCapture(width.coerceAtLeast(360), height.coerceAtLeast(640), 15)
+
+            val track = pcf.createVideoTrack("berry_screen_0", source).apply { setEnabled(true) }
+            screenTextureHelper = helper
+            screenCapturer = capturer
+            screenVideoSource = source
+            screenVideoTrack = track
+
+            if (videoSender != null) {
+                savedCameraTrack = _localVideoTrack.value
+                videoSender?.setTrack(track, false)
+            } else {
+                videoSender = pc.addTrack(track, listOf("berry_stream"))
+            }
+            _localVideoTrack.value = track
+            _isScreenSharing.value = true
+        }.onFailure { err ->
+            stopScreenShare()
+            onError(err.message ?: "Could not start screen sharing.")
+        }
+    }
+
+    fun stopScreenShare() {
+        val wasSharing = _isScreenSharing.value
+        _isScreenSharing.value = false
+        runCatching { screenCapturer?.stopCapture() }
+        runCatching { screenCapturer?.dispose() }
+        screenCapturer = null
+        runCatching { screenTextureHelper?.dispose() }
+        screenTextureHelper = null
+        runCatching { screenVideoSource?.dispose() }
+        screenVideoSource = null
+        screenVideoTrack = null
+        ScreenShareService.stop(appContext)
+
+        if (wasSharing && !released.get()) {
+            val restoreTrack = savedCameraTrack
+            if (restoreTrack != null) {
+                runCatching {
+                    videoSender?.setTrack(restoreTrack, false)
+                    _localVideoTrack.value = restoreTrack
+                }
+            } else {
+                _localVideoTrack.value = null
+            }
+        }
+    }
+
     fun toggleMute() {
         val next = !_isMuted.value
         _isMuted.value = next
         localAudioTrack?.setEnabled(!next)
+        audioDeviceModule?.setMicrophoneMute(next)
     }
 
     fun toggleSpeaker() {
@@ -381,6 +531,7 @@ class WebRtcCallManager(private val appContext: Context) {
     }
 
     fun toggleCamera() {
+        if (_isScreenSharing.value) return
         val track = _localVideoTrack.value ?: return
         val next = !_isCameraEnabled.value
         _isCameraEnabled.value = next
@@ -388,14 +539,18 @@ class WebRtcCallManager(private val appContext: Context) {
     }
 
     fun switchCamera() {
+        if (_isScreenSharing.value) return
         runCatching { videoCapturer?.switchCamera(null) }
     }
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        stopScreenShare()
         pendingRemoteCandidates.clear()
         _remoteVideoTrack.value = null
         _localVideoTrack.value = null
+        savedCameraTrack = null
+        videoSender = null
         runCatching { videoCapturer?.stopCapture() }
         runCatching { videoCapturer?.dispose() }
         videoCapturer = null
@@ -411,10 +566,19 @@ class WebRtcCallManager(private val appContext: Context) {
         peerConnection = null
         runCatching { factory?.dispose() }
         factory = null
+        runCatching { audioDeviceModule?.release() }
+        audioDeviceModule = null
         runCatching { eglBase.release() }
         if (audioConfigured) {
             audioManager?.let { am ->
                 runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                        audioFocusRequest = null
+                    } else {
+                        @Suppress("DEPRECATION")
+                        am.abandonAudioFocus(null)
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         am.clearCommunicationDevice()
                     } else {

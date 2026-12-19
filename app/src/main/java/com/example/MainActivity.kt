@@ -23,8 +23,21 @@ import com.example.ui.theme.MyApplicationTheme
 class MainActivity : ComponentActivity() {
     private var pendingPartnerUid by mutableStateOf<String?>(null)
     private var pendingGroupId by mutableStateOf<String?>(null)
+    private var pendingCallId by mutableStateOf<String?>(null)
+    private var pendingCallAction by mutableStateOf<String?>(null)
 
     private fun captureNotificationTarget(launchIntent: Intent?) {
+        val callId = launchIntent?.getStringExtra(ChatNotificationHelper.EXTRA_CALL_ID)
+            ?.takeIf { it.isNotBlank() }
+        val callAction = launchIntent?.getStringExtra(ChatNotificationHelper.EXTRA_CALL_ACTION)
+            ?.takeIf { it.isNotBlank() }
+        if (callId != null) {
+            pendingCallId = callId
+            pendingCallAction = callAction
+            launchIntent.removeExtra(ChatNotificationHelper.EXTRA_CALL_ID)
+            launchIntent.removeExtra(ChatNotificationHelper.EXTRA_CALL_ACTION)
+            return
+        }
         val partnerUid = launchIntent?.getStringExtra(ChatNotificationHelper.EXTRA_PARTNER_UID)
             ?.takeIf { it.isNotBlank() }
         val groupId = launchIntent?.getStringExtra(ChatNotificationHelper.EXTRA_GROUP_ID)
@@ -86,9 +99,15 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     pendingPartnerUid = pendingPartnerUid,
                     pendingGroupId = pendingGroupId,
+                    pendingCallId = pendingCallId,
+                    pendingCallAction = pendingCallAction,
                     onConsumeNotificationTarget = {
                         pendingPartnerUid = null
                         pendingGroupId = null
+                    },
+                    onConsumeCallNotificationAction = {
+                        pendingCallId = null
+                        pendingCallAction = null
                     },
                     onSystemBarsChanged = { statusDark, navDark ->
                         darkStatusBar = statusDark

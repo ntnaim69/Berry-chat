@@ -17,9 +17,14 @@ data class PublicProfile(
     val photoData: String? = null,
     val coverPreset: String? = null,
     val coverData: String? = null,
+    val coverOffsetX: Float = 0f,
+    val coverOffsetY: Float = 0f,
+    val coverScale: Float = 1f,
     val online: Boolean = false,
     val lastSeen: Timestamp? = null,
     val showOnlineStatus: Boolean = true,
+    val showLastSeen: Boolean = true,
+    val profileVisibility: String = ProfileVisibility.EVERYONE,
     val discoverable: Boolean = true,
     val banned: Boolean = false,
     val banReason: String? = null,
@@ -27,6 +32,12 @@ data class PublicProfile(
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
 )
+
+object ProfileVisibility {
+    const val EVERYONE = "EVERYONE"
+    const val FRIENDS = "FRIENDS"
+    const val NOBODY = "NOBODY"
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -40,6 +51,9 @@ data class PrivateUser(
     val darkMode: Boolean = false,
     val rememberSession: Boolean = true,
     val blockedUids: List<String> = emptyList(),
+    val fcmTokens: List<String> = emptyList(),
+    val pinnedChatIds: List<String> = emptyList(),
+    val archivedChatIds: List<String> = emptyList(),
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
 )
@@ -138,6 +152,7 @@ data class LocalPrefs(
     val darkMode: Boolean = false,
     val rememberSession: Boolean = true,
     val notifPrompted: Boolean = false,
+    val sessionId: String = "",
 )
 
 data class EncodedMedia(

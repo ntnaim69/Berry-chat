@@ -72,6 +72,36 @@ fun decodeBase64ImageBitmap(base64: String?): ImageBitmap? {
     }.getOrNull()
 }
 
+@Composable
+fun Base64Image(
+    base64: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val bmp = remember(base64) { decodeBase64ImageBitmap(base64) }
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+    }
+}
+
+fun formatRelativeTime(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: return "just now"
+    val diffMin = ((Date().time - date.time) / 60_000L).coerceAtLeast(0L)
+    return when {
+        diffMin < 1 -> "just now"
+        diffMin < 60 -> "${diffMin}m ago"
+        diffMin < 24 * 60 -> "${diffMin / 60}h ago"
+        diffMin < 7 * 24 * 60 -> "${diffMin / (24 * 60)}d ago"
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
+    }
+}
+
 private val AvatarGradients = listOf(
     listOf(Color(0xFF0078FF), Color(0xFF00C6FF)),
     listOf(Color(0xFF2563EB), Color(0xFF60A5FA)),
@@ -308,9 +338,15 @@ fun formatDayHeader(timestamp: Timestamp?): String {
     }
 }
 
-fun formatLastSeen(online: Boolean, showOnlineStatus: Boolean, lastSeen: Timestamp?): String {
-    if (!showOnlineStatus) return "Last seen hidden"
+fun formatLastSeen(
+    online: Boolean,
+    showOnlineStatus: Boolean,
+    lastSeen: Timestamp?,
+    showLastSeen: Boolean = true,
+): String {
+    if (!showOnlineStatus) return "Status hidden"
     if (online) return "Active now"
+    if (!showLastSeen) return "Last seen hidden"
     val date = lastSeen?.toDate() ?: return "Offline"
     val diffMin = ((Date().time - date.time) / 60_000L).coerceAtLeast(0L)
     return when {

@@ -98,6 +98,7 @@ import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.EmojiPickerPanel
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.GroupInfoSheet
+import com.example.ui.components.GroupMediaSheet
 import com.example.ui.components.MessageActionsSheet
 import com.example.ui.components.MessageBubbleRow
 import com.example.ui.components.NicknameParticipant
@@ -131,9 +132,11 @@ fun GroupChatScreen(
     onToggleReaction: (ChatMessage, String) -> Unit,
     onMarkRead: () -> Unit,
     onRename: (String) -> Unit,
+    onUpdateDescription: (String) -> Unit = {},
     onChangePhoto: (String?) -> Unit,
     onAddMembers: (List<String>) -> Unit,
     onRemoveMember: (String) -> Unit,
+    onToggleAdmin: (String, Boolean) -> Unit = { _, _ -> },
     onLeaveGroup: () -> Unit,
     onSaveCustomization: (String, String, String?, Boolean, Map<String, String>) -> Unit,
     onToast: (String) -> Unit,
@@ -160,6 +163,7 @@ fun GroupChatScreen(
     var showAttachTray by remember { mutableStateOf(false) }
     var showEmojiPanel by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
+    var showMediaSheet by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var previewImageBase64 by remember { mutableStateOf<String?>(null) }
     var pendingSaveFile by remember { mutableStateOf<ChatMessage?>(null) }
@@ -819,13 +823,33 @@ fun GroupChatScreen(
             profileCache = profileCache,
             addCandidates = addCandidates,
             onRename = onRename,
+            onUpdateDescription = onUpdateDescription,
             onChangePhoto = onChangePhoto,
             onAddMembers = onAddMembers,
             onRemoveMember = onRemoveMember,
+            onToggleAdmin = onToggleAdmin,
+            onOpenMedia = { showMediaSheet = true },
             onLeaveGroup = onLeaveGroup,
             onOpenCustomize = { showCustomizeSheet = true },
             onOpenUserProfile = onOpenUserProfile,
             onDismiss = { showInfoSheet = false },
+        )
+    }
+
+    if (showMediaSheet) {
+        val currentMsgs = (messagesState as? LoadState.Success)?.data.orEmpty()
+        GroupMediaSheet(
+            groupName = group.name,
+            messages = currentMsgs,
+            onOpenVideo = { msg ->
+                showMediaSheet = false
+                onPlayVideo(msg)
+            },
+            onOpenImage = { msg ->
+                showMediaSheet = false
+                previewImageBase64 = msg.mediaData
+            },
+            onDismiss = { showMediaSheet = false },
         )
     }
 }

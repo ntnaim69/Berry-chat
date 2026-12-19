@@ -1,11 +1,14 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.CallSignalingRepository
+import com.example.data.ChatNotificationHelper
+import com.example.data.RingtonePlayer
 import com.example.data.SocialGroupRepository
 import com.example.data.VideoMediaHelper
 import com.example.data.WebRtcCallManager
@@ -20,8 +23,8 @@ import com.example.model.FriendStatus
 import com.example.model.GroupChat
 import com.example.model.LoadState
 import com.example.model.MessageType
+import com.example.model.StoryItem
 import com.example.model.UserNote
-import com.example.data.ChatNotificationHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +75,13 @@ class BerrySocialViewModel(
     private var notifyMessagesEnabled = true
     private var blockedUidsSet: Set<String> = emptySet()
     private var isAppForeground = true
+    private var callerNameResolver: (String) -> String = { "Berry Chat user" }
+    private val ringtonePlayer = RingtonePlayer(appContext)
+    private var lastRingingCallId: String? = null
+
+    fun setCallerNameResolver(resolver: (String) -> String) {
+        callerNameResolver = resolver
+    }
 
     fun updateNotificationPrefs(enabled: Boolean, blocked: Set<String>) {
         notifyMessagesEnabled = enabled
@@ -137,6 +147,19 @@ class BerrySocialViewModel(
                 .catch { e -> if (e is CancellationException && e.cause == null) throw e }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val stories: StateFlow<List<StoryItem>> = _retryTick
+        .flatMapLatest {
+            socialRepo.observeStories()
+                .retryWhen { cause, attempt ->
+                    if (isTransientError(cause) && attempt < 6) {
+                        delay(1_500L * (attempt + 1))
+                        true
+                    } else false
+                }
+                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val groups: StateFlow<List<GroupChat>> = _retryTick
         .flatMapLatest {
@@ -206,6 +229,9 @@ class BerrySocialViewModel(
     private val _callElapsedSec = MutableStateFlow(0)
     val callElapsedSec: StateFlow<Int> = _callElapsedSec.asStateFlow()
 
+    private val _callHistory = MutableStateFlow<List<CallSession>>(emptyList())
+    val callHistory: StateFlow<List<CallSession>> = _callHistory.asStateFlow()
+
     private val dismissedCallIds = ConcurrentHashMap.newKeySet<String>()
     private var currentCallId: String? = null
     private var callDocReady: Boolean = false
@@ -226,21 +252,40 @@ class BerrySocialViewModel(
                     }
                     .catch { e -> if (e is CancellationException && e.cause == null) throw e }
             }.collect { sessions ->
+                _callHistory.value = sessions.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 if (currentCallId != null) return@collect
                 val now = System.currentTimeMillis()
                 val incoming = sessions.firstOrNull { call ->
                     call.calleeUid == myUid &&
                         call.status == CallStatus.RINGING &&
                         !dismissedCallIds.contains(call.id) &&
+                        !blockedUidsSet.contains(call.callerUid) &&
                         isCallFresh(call, now)
                 }
                 if (incoming != null) {
                     _activeCall.value = incoming
+                    if (lastRingingCallId != incoming.id) {
+                        lastRingingCallId = incoming.id
+                        ringtonePlayer.start()
+                        ChatNotificationHelper.showIncomingCallNotification(
+                            context = appContext,
+                            callId = incoming.id,
+                            callerName = callerNameResolver(incoming.callerUid),
+                            isVideo = incoming.isVideo(),
+                        )
+                    }
                 } else if (_activeCall.value?.calleeUid == myUid && _activeCall.value?.status == CallStatus.RINGING) {
+                    stopIncomingAlerts()
                     _activeCall.value = null
                 }
             }
         }
+    }
+
+    private fun stopIncomingAlerts() {
+        lastRingingCallId?.let { ChatNotificationHelper.cancelCallNotification(appContext, it) }
+        lastRingingCallId = null
+        ringtonePlayer.stop()
     }
 
     private fun handleIncomingGroupNotifications(list: List<GroupChat>) {
@@ -345,6 +390,45 @@ class BerrySocialViewModel(
             socialRepo.deleteMyNote(myUid)
                 .onSuccess { emit("Note removed") }
                 .onFailure { emit(it.message ?: "Could not delete note.") }
+        }
+    }
+
+    // --- Story Actions ---
+
+    fun createStory(
+        mediaType: String,
+        text: String,
+        imageData: String?,
+        bgPreset: String,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            socialRepo.createStory(myUid, mediaType, text, imageData, bgPreset)
+                .onSuccess {
+                    emit("Story posted for 24 hours")
+                    onDone()
+                }
+                .onFailure { emit(it.message ?: "Could not post story.") }
+            _isBusy.value = false
+        }
+    }
+
+    fun markStoryViewed(story: StoryItem) {
+        if (story.uid == myUid || story.viewerUids.contains(myUid)) return
+        viewModelScope.launch {
+            socialRepo.markStoryViewed(story.id, myUid)
+        }
+    }
+
+    fun deleteStory(storyId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            socialRepo.deleteStory(storyId)
+                .onSuccess {
+                    emit("Story deleted")
+                    onDone()
+                }
+                .onFailure { emit(it.message ?: "Could not delete story.") }
         }
     }
 
@@ -503,6 +587,22 @@ class BerrySocialViewModel(
             socialRepo.updateGroupInfo(groupId, name = null, photoChanged = true, photoData = photoData)
                 .onSuccess { emit("Group photo updated") }
                 .onFailure { emit(it.message ?: "Could not update group photo.") }
+        }
+    }
+
+    fun updateGroupDescription(groupId: String, description: String) {
+        viewModelScope.launch {
+            socialRepo.updateGroupDescription(groupId, description)
+                .onSuccess { emit("Group description updated") }
+                .onFailure { emit(it.message ?: "Could not update group description.") }
+        }
+    }
+
+    fun setGroupAdmin(group: GroupChat, targetUid: String, makeAdmin: Boolean) {
+        viewModelScope.launch {
+            socialRepo.setGroupAdmin(group.id, group.adminUids, targetUid, makeAdmin)
+                .onSuccess { emit(if (makeAdmin) "Promoted to admin" else "Removed admin role") }
+                .onFailure { emit(it.message ?: "Could not update admin role.") }
         }
     }
 
@@ -689,6 +789,7 @@ class BerrySocialViewModel(
 
     fun acceptIncomingCall(call: CallSession) {
         if (currentCallId != null) return
+        stopIncomingAlerts()
         val offer = call.offer
         if (offer.isNullOrBlank()) {
             emit("Call offer unavailable.")
@@ -777,12 +878,23 @@ class BerrySocialViewModel(
     }
 
     fun declineIncomingCall(call: CallSession) {
+        stopIncomingAlerts()
         dismissedCallIds.add(call.id)
         if (_activeCall.value?.id == call.id) {
             _activeCall.value = null
         }
         viewModelScope.launch {
             callRepo.updateCallStatus(call.id, CallStatus.DECLINED)
+        }
+    }
+
+    fun handleCallNotificationAction(callId: String, action: String?) {
+        val target = _callHistory.value.firstOrNull { it.id == callId }
+            ?: _activeCall.value?.takeIf { it.id == callId }
+            ?: return
+        when (action) {
+            ChatNotificationHelper.CALL_ACTION_DECLINE -> declineIncomingCall(target)
+            ChatNotificationHelper.CALL_ACTION_ANSWER -> acceptIncomingCall(target)
         }
     }
 
@@ -849,6 +961,7 @@ class BerrySocialViewModel(
     }
 
     private fun cleanupCallLocally(releaseAsync: Boolean = true) {
+        stopIncomingAlerts()
         callDocJob?.cancel()
         callDocJob = null
         remoteCandJob?.cancel()
@@ -876,7 +989,16 @@ class BerrySocialViewModel(
     fun toggleCamera() = _callManager.value?.toggleCamera()
     fun switchCamera() = _callManager.value?.switchCamera()
 
+    fun startScreenShare(projectionData: Intent) {
+        _callManager.value?.startScreenShare(projectionData) { err -> emit(err) }
+    }
+
+    fun stopScreenShare() {
+        _callManager.value?.stopScreenShare()
+    }
+
     override fun onCleared() {
+        stopIncomingAlerts()
         cleanupCallLocally(releaseAsync = false)
         super.onCleared()
     }

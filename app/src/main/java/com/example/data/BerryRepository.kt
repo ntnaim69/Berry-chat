@@ -8,8 +8,10 @@ import com.example.model.ChatThemeId
 import com.example.model.ChatWallpaperId
 import com.example.model.Conversation
 import com.example.model.EncodedMedia
+import com.example.model.LoginSession
 import com.example.model.MessageType
 import com.example.model.PrivateUser
+import com.example.model.ProfileVisibility
 import com.example.model.PublicProfile
 import com.example.model.buildConversationId
 import com.example.model.isValidUsernameFormat
@@ -42,6 +44,8 @@ class BerryRepository(private val db: FirebaseFirestore) {
         private const val SUB_MESSAGES = "messages"
         private const val COL_APP_CONFIG = "appConfig"
         private const val DOC_PUBLIC_CONFIG = "public"
+        private const val SUB_SESSIONS = "sessions"
+        private const val COL_REPORTS = "reports"
     }
 
     fun observePublicProfile(uid: String): Flow<PublicProfile?> = callbackFlow {
@@ -258,12 +262,18 @@ class BerryRepository(private val db: FirebaseFirestore) {
         uid: String,
         coverPreset: String,
         coverData: String?,
+        coverOffsetX: Float = 0f,
+        coverOffsetY: Float = 0f,
+        coverScale: Float = 1f,
     ): Result<Unit> {
         val path = "$COL_PUBLIC/$uid"
         return try {
             val cleanPreset = coverPreset.trim().ifBlank { "DEFAULT" }
             val updates = mutableMapOf<String, Any>(
                 "coverPreset" to cleanPreset,
+                "coverOffsetX" to coverOffsetX.coerceIn(-1f, 1f).toDouble(),
+                "coverOffsetY" to coverOffsetY.coerceIn(-1f, 1f).toDouble(),
+                "coverScale" to coverScale.coerceIn(1f, 3f).toDouble(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             if (cleanPreset == "CUSTOM" && !coverData.isNullOrBlank()) {
@@ -324,12 +334,22 @@ class BerryRepository(private val db: FirebaseFirestore) {
     suspend fun updatePublicPrivacy(
         uid: String,
         showOnlineStatus: Boolean? = null,
+        showLastSeen: Boolean? = null,
+        profileVisibility: String? = null,
         discoverable: Boolean? = null,
     ): Result<Unit> {
         val path = "$COL_PUBLIC/$uid"
         return try {
             val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
             showOnlineStatus?.let { updates["showOnlineStatus"] = it }
+            showLastSeen?.let { updates["showLastSeen"] = it }
+            profileVisibility?.let {
+                val safe = when (it) {
+                    ProfileVisibility.FRIENDS, ProfileVisibility.NOBODY -> it
+                    else -> ProfileVisibility.EVERYONE
+                }
+                updates["profileVisibility"] = safe
+            }
             discoverable?.let { updates["discoverable"] = it }
             db.collection(COL_PUBLIC).document(uid).update(updates).await()
             Result.success(Unit)
@@ -337,6 +357,169 @@ class BerryRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun addFcmToken(uid: String, token: String): Result<Unit> {
+        val clean = token.trim().take(300)
+        if (clean.isEmpty()) return Result.success(Unit)
+        val path = "$COL_USERS/$uid"
+        return try {
+            val ref = db.collection(COL_USERS).document(uid)
+            val snap = ref.get().await()
+            if (!snap.exists()) return Result.success(Unit)
+            val existing = (snap.get("fcmTokens") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+            val updated = (existing.filter { it != clean } + clean).takeLast(10)
+            ref.update(mapOf("fcmTokens" to updated, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun setPinnedChat(uid: String, chatId: String, pin: Boolean): Result<Unit> {
+        val cleanId = chatId.trim().take(120)
+        if (cleanId.isEmpty()) return Result.success(Unit)
+        val path = "$COL_USERS/$uid"
+        return try {
+            val ref = db.collection(COL_USERS).document(uid)
+            val updateVal = if (pin) FieldValue.arrayUnion(cleanId) else FieldValue.arrayRemove(cleanId)
+            ref.update(mapOf("pinnedChatIds" to updateVal, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun setArchivedChat(uid: String, chatId: String, archive: Boolean): Result<Unit> {
+        val cleanId = chatId.trim().take(120)
+        if (cleanId.isEmpty()) return Result.success(Unit)
+        val path = "$COL_USERS/$uid"
+        return try {
+            val ref = db.collection(COL_USERS).document(uid)
+            val updateVal = if (archive) FieldValue.arrayUnion(cleanId) else FieldValue.arrayRemove(cleanId)
+            ref.update(mapOf("archivedChatIds" to updateVal, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun upsertSession(uid: String, sessionId: String, deviceName: String): Result<Unit> {
+        val cleanId = sessionId.trim().take(80)
+        val cleanDevice = deviceName.trim().take(80).ifBlank { "Android device" }
+        val path = "$COL_USERS/$uid/$SUB_SESSIONS/$cleanId"
+        return try {
+            val ref = db.collection(COL_USERS).document(uid).collection(SUB_SESSIONS).document(cleanId)
+            val snap = ref.get().await()
+            val now = FieldValue.serverTimestamp()
+            if (!snap.exists()) {
+                ref.set(
+                    mapOf(
+                        "deviceName" to cleanDevice,
+                        "platform" to "Android",
+                        "revoked" to false,
+                        "createdAt" to now,
+                        "lastActiveAt" to now,
+                    ),
+                ).await()
+            } else if (snap.getBoolean("revoked") != true) {
+                ref.update(mapOf("deviceName" to cleanDevice, "lastActiveAt" to now)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.WRITE, path), e))
+        }
+    }
+
+    fun observeSessions(uid: String): Flow<List<LoginSession>> = callbackFlow {
+        val path = "$COL_USERS/$uid/$SUB_SESSIONS"
+        val reg = db.collection(COL_USERS).document(uid).collection(SUB_SESSIONS)
+            .limit(30)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, path)
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { doc ->
+                    LoginSession(
+                        id = doc.id,
+                        deviceName = doc.getString("deviceName").orEmpty().ifBlank { "Android device" },
+                        platform = doc.getString("platform").orEmpty().ifBlank { "Android" },
+                        revoked = doc.getBoolean("revoked") ?: false,
+                        createdAt = doc.getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
+                        lastActiveAt = doc.getTimestamp("lastActiveAt", ServerTimestampBehavior.ESTIMATE),
+                    )
+                }?.sortedByDescending { it.lastActiveAt?.toDate()?.time ?: 0L }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun revokeSession(uid: String, sessionId: String): Result<Unit> {
+        val path = "$COL_USERS/$uid/$SUB_SESSIONS/$sessionId"
+        return try {
+            db.collection(COL_USERS).document(uid).collection(SUB_SESSIONS).document(sessionId)
+                .update(mapOf("revoked" to true, "lastActiveAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun deleteSession(uid: String, sessionId: String): Result<Unit> {
+        val path = "$COL_USERS/$uid/$SUB_SESSIONS/$sessionId"
+        return try {
+            db.collection(COL_USERS).document(uid).collection(SUB_SESSIONS).document(sessionId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path), e))
+        }
+    }
+
+    suspend fun submitReport(
+        reporterUid: String,
+        targetUid: String,
+        reason: String,
+        details: String,
+    ): Result<Unit> {
+        if (reporterUid == targetUid) return Result.failure(Exception("You cannot report yourself."))
+        val cleanReason = reason.trim().take(60).ifBlank { "Spam" }
+        val cleanDetails = details.trim().take(400)
+        return try {
+            val now = FieldValue.serverTimestamp()
+            db.collection(COL_REPORTS).add(
+                mapOf(
+                    "reporterUid" to reporterUid,
+                    "targetUid" to targetUid,
+                    "reason" to cleanReason,
+                    "details" to cleanDetails,
+                    "status" to "OPEN",
+                    "createdAt" to now,
+                    "updatedAt" to now,
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.CREATE, COL_REPORTS), e))
         }
     }
 
@@ -863,9 +1046,14 @@ class BerryRepository(private val db: FirebaseFirestore) {
         photoData = getString("photoData"),
         coverPreset = getString("coverPreset"),
         coverData = getString("coverData"),
+        coverOffsetX = (get("coverOffsetX") as? Number)?.toFloat()?.coerceIn(-1f, 1f) ?: 0f,
+        coverOffsetY = (get("coverOffsetY") as? Number)?.toFloat()?.coerceIn(-1f, 1f) ?: 0f,
+        coverScale = (get("coverScale") as? Number)?.toFloat()?.coerceIn(1f, 3f) ?: 1f,
         online = getBoolean("online") ?: false,
         lastSeen = getTimestamp("lastSeen", ServerTimestampBehavior.ESTIMATE),
         showOnlineStatus = getBoolean("showOnlineStatus") ?: true,
+        showLastSeen = getBoolean("showLastSeen") ?: true,
+        profileVisibility = getString("profileVisibility") ?: ProfileVisibility.EVERYONE,
         discoverable = getBoolean("discoverable") ?: true,
         banned = getBoolean("banned") ?: false,
         banReason = getString("banReason"),
@@ -876,6 +1064,9 @@ class BerryRepository(private val db: FirebaseFirestore) {
 
     private fun DocumentSnapshot.toPrivateUser(): PrivateUser {
         val rawBlocked = get("blockedUids") as? List<*>
+        val rawTokens = get("fcmTokens") as? List<*>
+        val rawPinned = get("pinnedChatIds") as? List<*>
+        val rawArchived = get("archivedChatIds") as? List<*>
         return PrivateUser(
             id = id,
             uid = getString("uid") ?: id,
@@ -886,6 +1077,9 @@ class BerryRepository(private val db: FirebaseFirestore) {
             darkMode = getBoolean("darkMode") ?: false,
             rememberSession = getBoolean("rememberSession") ?: true,
             blockedUids = rawBlocked?.mapNotNull { it as? String }.orEmpty(),
+            fcmTokens = rawTokens?.mapNotNull { it as? String }.orEmpty(),
+            pinnedChatIds = rawPinned?.mapNotNull { it as? String }.orEmpty(),
+            archivedChatIds = rawArchived?.mapNotNull { it as? String }.orEmpty(),
             createdAt = getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
             updatedAt = getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE),
         )

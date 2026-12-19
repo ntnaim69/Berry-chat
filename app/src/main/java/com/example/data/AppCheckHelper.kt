@@ -61,6 +61,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "recaptcha_site_key resource missing or blank.")
             }
         }
+        FirebaseAppCheck.getInstance().setTokenAutoRefreshEnabled(true)
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }

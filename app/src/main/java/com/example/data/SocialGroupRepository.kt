@@ -11,6 +11,7 @@ import com.example.model.FriendRequest
 import com.example.model.FriendStatus
 import com.example.model.GroupChat
 import com.example.model.MessageType
+import com.example.model.StoryItem
 import com.example.model.UserNote
 import com.example.model.buildConversationId
 import com.example.ui.components.formatDurationSec
@@ -33,6 +34,7 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
         private const val COL_FRIENDS = "friendRequests"
         private const val COL_NOTES = "notes"
         private const val COL_GROUPS = "groups"
+        private const val COL_STORIES = "stories"
         private const val SUB_MESSAGES = "messages"
         private const val SUB_CHUNKS = "chunks"
 
@@ -203,6 +205,108 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
         val path = "$COL_NOTES/$myUid"
         return try {
             db.collection(COL_NOTES).document(myUid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path), e))
+        }
+    }
+
+    // --- 24h Stories ---
+
+    fun observeStories(): Flow<List<StoryItem>> = callbackFlow {
+        val reg = db.collection(COL_STORIES)
+            .limit(50)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, COL_STORIES)
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val now = System.currentTimeMillis()
+                val list = snap?.documents
+                    ?.map { doc ->
+                        StoryItem(
+                            id = doc.id,
+                            uid = doc.getString("uid").orEmpty(),
+                            mediaType = doc.getString("mediaType") ?: "TEXT",
+                            text = doc.getString("text").orEmpty(),
+                            imageData = doc.getString("imageData"),
+                            bgPreset = doc.getString("bgPreset") ?: "BERRY",
+                            viewerUids = (doc.get("viewerUids") as? List<*>)
+                                ?.mapNotNull { it as? String }.orEmpty(),
+                            createdAt = doc.getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = doc.getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE),
+                        )
+                    }
+                    ?.filter { it.isActive(now) }
+                    ?.sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun createStory(
+        uid: String,
+        mediaType: String,
+        text: String,
+        imageData: String?,
+        bgPreset: String,
+    ): Result<String> {
+        val cleanType = if (mediaType == "IMAGE" && !imageData.isNullOrBlank()) "IMAGE" else "TEXT"
+        val cleanText = text.trim().take(240)
+        if (cleanType == "TEXT" && cleanText.isEmpty()) {
+            return Result.failure(Exception("Write something or pick a photo for your story."))
+        }
+        return try {
+            val now = FieldValue.serverTimestamp()
+            val ref = db.collection(COL_STORIES).document()
+            val payload = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "mediaType" to cleanType,
+                "text" to cleanText,
+                "bgPreset" to bgPreset.trim().take(24).ifBlank { "BERRY" },
+                "viewerUids" to emptyList<String>(),
+                "createdAt" to now,
+                "updatedAt" to now,
+            )
+            if (cleanType == "IMAGE" && !imageData.isNullOrBlank()) {
+                payload["imageData"] = imageData.trim().take(260_000)
+            }
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.CREATE, COL_STORIES), e))
+        }
+    }
+
+    suspend fun markStoryViewed(storyId: String, viewerUid: String): Result<Unit> {
+        val path = "$COL_STORIES/$storyId"
+        return try {
+            db.collection(COL_STORIES).document(storyId)
+                .update(
+                    mapOf(
+                        "viewerUids" to FieldValue.arrayUnion(viewerUid),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> {
+        val path = "$COL_STORIES/$storyId"
+        return try {
+            db.collection(COL_STORIES).document(storyId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -560,7 +664,9 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
             val unread = distinctMembers.associateWith { if (it == myUid) 0L else 1L }
             val payload = mutableMapOf<String, Any>(
                 "name" to cleanName,
+                "description" to "",
                 "creatorUid" to myUid,
+                "adminUids" to listOf(myUid),
                 "memberUids" to distinctMembers,
                 "lastMessageText" to "$cleanSender created the group",
                 "lastMessageType" to MessageType.TEXT,
@@ -646,6 +752,45 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
                 updates["photoData"] = if (trimmed.isNullOrEmpty()) FieldValue.delete() else trimmed
             }
             db.collection(COL_GROUPS).document(groupId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun updateGroupDescription(groupId: String, description: String): Result<Unit> {
+        val path = "$COL_GROUPS/$groupId"
+        val clean = description.trim().take(300)
+        return try {
+            db.collection(COL_GROUPS).document(groupId)
+                .update(mapOf("description" to clean, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path), e))
+        }
+    }
+
+    suspend fun setGroupAdmin(
+        groupId: String,
+        currentAdmins: List<String>,
+        targetUid: String,
+        makeAdmin: Boolean,
+    ): Result<Unit> {
+        val path = "$COL_GROUPS/$groupId"
+        val next = if (makeAdmin) {
+            (currentAdmins + targetUid).distinct().take(30)
+        } else {
+            currentAdmins.filter { it != targetUid }
+        }
+        return try {
+            db.collection(COL_GROUPS).document(groupId)
+                .update(mapOf("adminUids" to next, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -982,8 +1127,10 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
     private fun DocumentSnapshot.toGroupChat(): GroupChat = GroupChat(
         id = id,
         name = getString("name").orEmpty(),
+        description = getString("description").orEmpty(),
         photoData = getString("photoData"),
         creatorUid = getString("creatorUid").orEmpty(),
+        adminUids = (get("adminUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
         memberUids = (get("memberUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
         lastMessageText = getString("lastMessageText").orEmpty(),
         lastMessageType = getString("lastMessageType") ?: MessageType.TEXT,

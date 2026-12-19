@@ -7,8 +7,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,10 +39,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,10 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -70,6 +81,9 @@ fun ProfileCoverBanner(
     coverPreset: String?,
     coverData: String?,
     modifier: Modifier = Modifier,
+    offsetX: Float = 0f,
+    offsetY: Float = 0f,
+    scale: Float = 1f,
 ) {
     val customBitmap = remember(coverPreset, coverData) {
         if (coverPreset == ProfileCoverId.CUSTOM && !coverData.isNullOrBlank()) {
@@ -79,20 +93,36 @@ fun ProfileCoverBanner(
         }
     }
 
-    Box(modifier = modifier) {
+    val safeScale = scale.coerceIn(1f, 3f)
+    val safeX = offsetX.coerceIn(-1f, 1f)
+    val safeY = offsetY.coerceIn(-1f, 1f)
+
+    BoxWithConstraints(modifier = modifier.clipToBounds()) {
+        val density = LocalDensity.current
+        val maxShiftX = with(density) { (maxWidth * 0.45f * safeScale).toPx() }
+        val maxShiftY = with(density) { (maxHeight * 0.45f * safeScale).toPx() }
+        val imgTransform = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = safeScale
+                scaleY = safeScale
+                translationX = safeX * maxShiftX
+                translationY = safeY * maxShiftY
+            }
+
         when {
             customBitmap != null -> Image(
                 bitmap = customBitmap,
                 contentDescription = stringResource(R.string.cd_profile_cover),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = imgTransform,
             )
 
             coverPreset.isNullOrBlank() || coverPreset == ProfileCoverId.DEFAULT -> Image(
                 painter = painterResource(id = R.drawable.img_profile_cover_1797486024072),
                 contentDescription = stringResource(R.string.cd_profile_cover),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = imgTransform,
             )
 
             else -> {
@@ -102,7 +132,6 @@ fun ProfileCoverBanner(
                         .fillMaxSize()
                         .background(Brush.linearGradient(preset.colors)),
                 ) {
-                    // Ambient glowing nebula orbs inside gradient preset
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -144,8 +173,18 @@ fun ProfileCoverBanner(
 fun ProfileCoverSheet(
     currentPreset: String?,
     currentCoverData: String?,
+    currentOffsetX: Float = 0f,
+    currentOffsetY: Float = 0f,
+    currentScale: Float = 1f,
     isBusy: Boolean,
-    onSave: (preset: String, coverData: String?, onDone: () -> Unit) -> Unit,
+    onSave: (
+        preset: String,
+        coverData: String?,
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
+        onDone: () -> Unit,
+    ) -> Unit,
     onError: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -158,6 +197,9 @@ fun ProfileCoverSheet(
         mutableStateOf(currentPreset?.takeIf { it.isNotBlank() } ?: ProfileCoverId.DEFAULT)
     }
     var customData by remember(currentCoverData) { mutableStateOf(currentCoverData) }
+    var offsetX by remember(currentOffsetX) { mutableFloatStateOf(currentOffsetX.coerceIn(-1f, 1f)) }
+    var offsetY by remember(currentOffsetY) { mutableFloatStateOf(currentOffsetY.coerceIn(-1f, 1f)) }
+    var scale by remember(currentScale) { mutableFloatStateOf(currentScale.coerceIn(1f, 3f)) }
     var encoding by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
@@ -174,6 +216,9 @@ fun ProfileCoverSheet(
                 ).onSuccess { encoded ->
                     customData = encoded.base64
                     selectedPreset = ProfileCoverId.CUSTOM
+                    offsetX = 0f
+                    offsetY = 0f
+                    scale = 1.15f
                 }.onFailure {
                     onError(it.message ?: "Could not load selected background image.")
                 }
@@ -201,25 +246,65 @@ fun ProfileCoverSheet(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Pick a photo from gallery or choose a cosmic gradient preset.",
+                text = "Drag or pinch the preview to adjust framing, or choose a preset.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Live Preview Banner
-            Box(
+            // Interactive Drag & Pinch Live Preview Banner
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp)
+                    .height(150.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp)),
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(20.dp))
+                    .pointerInput(selectedPreset, customData) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 3f)
+                            scale = nextScale
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            val h = size.height.coerceAtLeast(1).toFloat()
+                            offsetX = (offsetX + (pan.x / (w * 0.45f * nextScale))).coerceIn(-1f, 1f)
+                            offsetY = (offsetY + (pan.y / (h * 0.45f * nextScale))).coerceIn(-1f, 1f)
+                        }
+                    },
             ) {
                 ProfileCoverBanner(
                     coverPreset = selectedPreset,
                     coverData = customData,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    scale = scale,
                     modifier = Modifier.fillMaxSize(),
                 )
+                if (selectedPreset == ProfileCoverId.CUSTOM || selectedPreset == ProfileCoverId.DEFAULT) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.48f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenWith,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Drag to adjust",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
                 if (encoding) {
                     Box(
                         modifier = Modifier
@@ -232,9 +317,40 @@ fun ProfileCoverSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            if (selectedPreset == ProfileCoverId.CUSTOM || selectedPreset == ProfileCoverId.DEFAULT) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Zoom ${"%.1f".format(scale)}x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = scale,
+                        onValueChange = { scale = it },
+                        valueRange = 1f..3f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                            .testTag("cover_zoom_slider"),
+                    )
+                    TextButton(
+                        onClick = {
+                            offsetX = 0f
+                            offsetY = 0f
+                            scale = 1f
+                        },
+                    ) {
+                        Text("Center", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
 
-            // Pick from Gallery & Reset buttons
+            Spacer(modifier = Modifier.height(10.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -260,6 +376,9 @@ fun ProfileCoverSheet(
                     onClick = {
                         selectedPreset = ProfileCoverId.DEFAULT
                         customData = null
+                        offsetX = 0f
+                        offsetY = 0f
+                        scale = 1f
                     },
                     enabled = !encoding && !isBusy,
                     shape = RoundedCornerShape(50),
@@ -273,7 +392,7 @@ fun ProfileCoverSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
                 text = "Presets",
@@ -296,6 +415,9 @@ fun ProfileCoverSheet(
                             .clickable {
                                 selectedPreset = preset.id
                                 if (preset.id != ProfileCoverId.CUSTOM) customData = null
+                                offsetX = 0f
+                                offsetY = 0f
+                                scale = 1f
                             }
                             .padding(vertical = 2.dp)
                             .testTag("cover_preset_${preset.id}"),
@@ -304,9 +426,7 @@ fun ProfileCoverSheet(
                             modifier = Modifier
                                 .size(width = 70.dp, height = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(preset.colors),
-                                )
+                                .background(Brush.linearGradient(preset.colors))
                                 .border(
                                     width = if (isSelected) 2.5.dp else 1.dp,
                                     color = if (isSelected) BerryNeonCyan else colors.outlineVariant,
@@ -343,12 +463,12 @@ fun ProfileCoverSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Button(
                 onClick = {
                     val dataToSave = if (selectedPreset == ProfileCoverId.CUSTOM) customData else null
-                    onSave(selectedPreset, dataToSave, onDismiss)
+                    onSave(selectedPreset, dataToSave, offsetX, offsetY, scale, onDismiss)
                 },
                 enabled = !encoding && !isBusy &&
                     (selectedPreset != ProfileCoverId.CUSTOM || !customData.isNullOrBlank()),

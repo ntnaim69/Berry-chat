@@ -18,13 +18,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.UserActionTarget
 import com.example.ui.components.BerryAvatar
+import com.example.ui.components.ReportUserDialog
 import com.example.ui.components.formatLastSeen
 import com.example.ui.theme.BerryBlue
 import com.example.ui.theme.CrimsonError
@@ -61,11 +66,16 @@ import com.example.ui.theme.EmeraldOnline
 fun UserActionMenuSheet(
     target: UserActionTarget,
     isBlocked: Boolean,
+    isPinned: Boolean = false,
+    isArchived: Boolean = false,
     onDismiss: () -> Unit,
     onSendMessage: () -> Unit,
     onViewProfile: () -> Unit,
     onCopyUsername: (String) -> Unit,
     onToggleBlock: (Boolean) -> Unit,
+    onTogglePin: ((Boolean) -> Unit)? = null,
+    onToggleArchive: ((Boolean) -> Unit)? = null,
+    onReportUser: ((reason: String, details: String) -> Unit)? = null,
     onDeleteConversation: () -> Unit,
     onAudioCall: (() -> Unit)? = null,
     onVideoCall: (() -> Unit)? = null,
@@ -73,6 +83,7 @@ fun UserActionMenuSheet(
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
 
     val profile = target.profile
     val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
@@ -226,6 +237,30 @@ fun UserActionMenuSheet(
                             modifier = Modifier.padding(vertical = 4.dp),
                         )
 
+                        if (target.hasConversation && onTogglePin != null) {
+                            FloatingMenuRow(
+                                icon = Icons.Rounded.PushPin,
+                                title = if (isPinned) "Unpin Chat" else "Pin Chat",
+                                tint = BerryBlue,
+                                tag = "menu_action_pin",
+                                onClick = {
+                                    onTogglePin(!isPinned)
+                                    onDismiss()
+                                },
+                            )
+                        }
+                        if (target.hasConversation && onToggleArchive != null) {
+                            FloatingMenuRow(
+                                icon = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                title = if (isArchived) "Unarchive Chat" else "Archive Chat",
+                                tint = BerryBlue,
+                                tag = "menu_action_archive",
+                                onClick = {
+                                    onToggleArchive(!isArchived)
+                                    onDismiss()
+                                },
+                            )
+                        }
                         FloatingMenuRow(
                             icon = if (isBlocked) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
                             title = if (isBlocked) "Unblock User" else "Block User",
@@ -236,6 +271,15 @@ fun UserActionMenuSheet(
                                 onDismiss()
                             },
                         )
+                        if (onReportUser != null) {
+                            FloatingMenuRow(
+                                icon = Icons.Rounded.Flag,
+                                title = "Report User",
+                                tint = CrimsonError,
+                                tag = "menu_action_report",
+                                onClick = { showReportDialog = true },
+                            )
+                        }
                         if (target.hasConversation) {
                             FloatingMenuRow(
                                 icon = Icons.Rounded.Delete,
@@ -294,6 +338,18 @@ fun UserActionMenuSheet(
                 TextButton(onClick = { showDeleteConfirm = false }) {
                     Text("Cancel")
                 }
+            },
+        )
+    }
+
+    if (showReportDialog && onReportUser != null) {
+        ReportUserDialog(
+            targetName = name,
+            onDismiss = { showReportDialog = false },
+            onSubmit = { reason, details ->
+                showReportDialog = false
+                onDismiss()
+                onReportUser(reason, details)
             },
         )
     }

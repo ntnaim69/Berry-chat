@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
@@ -319,6 +320,17 @@ fun ChatCustomizeSheet(
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                if (preset.isAnimated) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = "Animated theme",
+                                        tint = Color(0xFFFFE57F),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(5.dp)
+                                            .size(14.dp),
+                                    )
+                                }
                                 if (chosen) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,

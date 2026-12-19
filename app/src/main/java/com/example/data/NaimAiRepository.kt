@@ -18,6 +18,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -283,10 +284,27 @@ class NaimAiRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            if (isAppCheckFailure(e)) {
+                currentCoroutineContext().ensureActive()
+                runCatching { FirebaseAppCheck.getInstance().getAppCheckToken(true).await() }
+                return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, true) }
+            }
             if (!isTransientFailure(e)) throw e
             currentCoroutineContext().ensureActive()
             withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, true) }
         }
+    }
+
+    private fun isAppCheckFailure(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        while (cur != null) {
+            val lower = cur.message.orEmpty().lowercase()
+            if ("app check" in lower || "appcheck" in lower || "attestation" in lower) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     private fun isTransientFailure(t: Throwable): Boolean {

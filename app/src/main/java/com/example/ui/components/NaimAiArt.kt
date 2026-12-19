@@ -164,6 +164,12 @@ fun ChatWallpaperBackground(
                         .background(defaultBg),
                 )
             }
+            ChatWallpaperId.isAnime(wallpaperId) -> {
+                AnimeChatBackground(
+                    wallpaperId = wallpaperId.orEmpty(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             else -> {
                 val preset = chatWallpaperById(wallpaperId)
                 Box(

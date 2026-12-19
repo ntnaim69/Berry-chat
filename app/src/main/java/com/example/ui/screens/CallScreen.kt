@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material.icons.rounded.VolumeDown
@@ -90,6 +92,7 @@ fun CallScreen(
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
     onSwitchCamera: () -> Unit,
+    onToggleScreenShare: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler { /* Block accidental back navigation during an active call */ }
@@ -101,6 +104,7 @@ fun CallScreen(
     val isMuted by (callManager?.isMuted ?: fallbackBool).collectAsStateWithLifecycle()
     val isSpeakerOn by (callManager?.isSpeakerOn ?: fallbackBool).collectAsStateWithLifecycle()
     val isCameraEnabled by (callManager?.isCameraEnabled ?: fallbackBool).collectAsStateWithLifecycle()
+    val isScreenSharing by (callManager?.isScreenSharing ?: fallbackBool).collectAsStateWithLifecycle()
     val connectionState by (callManager?.connectionState ?: fallbackStr).collectAsStateWithLifecycle()
     val localVideoTrack by (callManager?.localVideoTrack ?: fallbackTrack).collectAsStateWithLifecycle()
     val remoteVideoTrack by (callManager?.remoteVideoTrack ?: fallbackTrack).collectAsStateWithLifecycle()
@@ -259,6 +263,36 @@ fun CallScreen(
             }
         }
 
+        if (isScreenSharing) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = BerryNeonCyan.copy(alpha = 0.22f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ScreenShare,
+                        contentDescription = null,
+                        tint = BerryNeonCyan,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Sharing your screen",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
         // Local Video PiP
         if (isVideo && callManager != null && localVideoTrack != null && isCameraEnabled) {
             Box(
@@ -356,6 +390,7 @@ fun CallScreen(
                                 label = if (isCameraEnabled) "Cam" else "Cam Off",
                                 background = if (!isCameraEnabled) Color.White else Color.White.copy(alpha = 0.16f),
                                 iconTint = if (!isCameraEnabled) CallDarkBg else Color.White,
+                                sizeDp = 48,
                                 tag = "call_camera_button",
                                 onClick = onToggleCamera,
                             )
@@ -364,8 +399,21 @@ fun CallScreen(
                                 contentDescription = stringResource(R.string.cd_switch_camera),
                                 label = "Flip",
                                 background = Color.White.copy(alpha = 0.16f),
+                                sizeDp = 48,
                                 tag = "call_switch_camera_button",
                                 onClick = onSwitchCamera,
+                            )
+                        }
+                        if (callManager != null) {
+                            CallActionButton(
+                                icon = if (isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                                contentDescription = if (isScreenSharing) "Stop screen share" else "Share screen",
+                                label = if (isScreenSharing) "Stop" else "Share",
+                                background = if (isScreenSharing) BerryNeonCyan else Color.White.copy(alpha = 0.16f),
+                                iconTint = if (isScreenSharing) CallDarkBg else Color.White,
+                                sizeDp = 48,
+                                tag = "call_screen_share_button",
+                                onClick = onToggleScreenShare,
                             )
                         }
                         CallActionButton(
@@ -373,6 +421,7 @@ fun CallScreen(
                             contentDescription = stringResource(R.string.cd_end_call),
                             label = "End",
                             background = CallEndRed,
+                            sizeDp = 48,
                             tag = "call_end_button",
                             onClick = onEnd,
                         )

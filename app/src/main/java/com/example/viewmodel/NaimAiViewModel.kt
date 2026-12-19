@@ -108,7 +108,7 @@ class NaimAiViewModel(
                 val raw = e.message.orEmpty()
                 _errorMessage.value = when {
                     raw.contains("App Check", ignoreCase = true) ->
-                        "Security verification failed for Naim AI. Please update to the latest Berry Chat version and retry."
+                        "Naim AI security verification failed. Make sure this APK's SHA-256 fingerprint is added in Firebase App Check, then retry."
                     raw.isNotBlank() -> raw.take(220)
                     else -> "Naim AI is temporarily unavailable. Please try again."
                 }

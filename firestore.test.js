@@ -751,4 +751,210 @@ test("Profile cover backgrounds validate presets/size and calls support long SDP
   );
 });
 
+test("Stories, reports, login sessions, privacy/cover framing, pin/archive, FCM tokens, group admins, and anime themes", async () => {
+  const adminDb = dbFor("admin_uid_001", { email: "ntnaim34@gmail.com", email_verified: true });
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const eveDb = dbFor(EVE);
+  const ts = past(5000);
+  const firebaseCompat = require(
+    require.resolve("firebase/compat/app", { paths: [require.resolve("@firebase/rules-unit-testing")] })
+  ).default;
+
+  // Profile with cover framing + privacy controls
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE).set({
+      uid: ALICE,
+      fullName: "Alice",
+      fullNameLower: "alice",
+      username: "alice.new",
+      bio: "",
+      online: true,
+      lastSeen: ts,
+      showOnlineStatus: true,
+      showLastSeen: false,
+      profileVisibility: "FRIENDS",
+      coverPreset: "AURORA",
+      coverOffsetX: 0.25,
+      coverOffsetY: -0.4,
+      coverScale: 1.8,
+      discoverable: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      coverScale: 5.0,
+      updatedAt: past(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE).update({
+      profileVisibility: "ALIENS",
+      updatedAt: past(1000),
+    })
+  );
+
+  // Private user with FCM tokens, pinned & archived chat IDs
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).set({
+      uid: ALICE,
+      email: "alice@example.com",
+      notifyMessages: true,
+      readReceipts: true,
+      darkMode: true,
+      rememberSession: true,
+      blockedUids: [],
+      fcmTokens: ["tok_1"],
+      pinnedChatIds: [CONV_ID],
+      archivedChatIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).update({
+      archivedChatIds: firebaseCompat.firestore.FieldValue.arrayUnion(CONV_ID),
+      updatedAt: past(1000),
+    })
+  );
+
+  // Login sessions strictly owner-only
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("sessions").doc("sess_1").set({
+      deviceName: "Pixel 9",
+      platform: "Android",
+      revoked: false,
+      lastActiveAt: ts,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE).collection("sessions").get());
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("sessions").doc("sess_1").get());
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("sessions").doc("sess_1").update({
+      revoked: true,
+      lastActiveAt: past(800),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE).collection("sessions").doc("sess_1").delete());
+
+  // Stories: create, list (<=50), mark viewed (arrayUnion self), owner delete
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_1").set({
+      uid: ALICE,
+      mediaType: "TEXT",
+      text: "Hello world!",
+      bgPreset: "BERRY",
+      viewerUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("stories").limit(50).get());
+  await assertFails(bobDb.collection("stories").limit(100).get());
+  await assertSucceeds(
+    bobDb.collection("stories").doc("story_1").update({
+      viewerUids: firebaseCompat.firestore.FieldValue.arrayUnion(BOB),
+      updatedAt: past(700),
+    })
+  );
+  await assertFails(
+    bobDb.collection("stories").doc("story_1").update({
+      text: "Hacked",
+      updatedAt: past(600),
+    })
+  );
+  await assertFails(bobDb.collection("stories").doc("story_1").delete());
+  await assertSucceeds(aliceDb.collection("stories").doc("story_1").delete());
+
+  // Reports: non-self OPEN create, reporter/admin read, admin update/delete
+  await assertFails(
+    aliceDb.collection("reports").doc("rep_self").set({
+      reporterUid: ALICE,
+      targetUid: ALICE,
+      reason: "Spam",
+      details: "Self",
+      status: "OPEN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_1").set({
+      reporterUid: ALICE,
+      targetUid: EVE,
+      reason: "Spam",
+      details: "Sending spam links",
+      status: "OPEN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("reports").doc("rep_1").get());
+  await assertFails(bobDb.collection("reports").doc("rep_1").get());
+  await assertSucceeds(adminDb.collection("reports").limit(100).get());
+  await assertFails(
+    aliceDb.collection("reports").doc("rep_1").update({
+      status: "RESOLVED",
+      updatedAt: past(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("reports").doc("rep_1").update({
+      status: "RESOLVED",
+      updatedAt: past(500),
+    })
+  );
+  await assertSucceeds(adminDb.collection("reports").doc("rep_1").delete());
+
+  // Group description & admin promotion + anime wallpaper
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("g_admin").set({
+      name: "Anime Fans",
+      description: "Nightly watch party",
+      creatorUid: ALICE,
+      memberUids: [ALICE, BOB, EVE],
+      adminUids: [ALICE],
+      lastMessageText: "Created group",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastSenderName: "Alice",
+      lastMessageAt: ts,
+      unreadBy: { [ALICE]: 0, [BOB]: 0, [EVE]: 0 },
+      wallpaperId: "ANIME_SAKURA",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  // Non-admin Bob cannot promote himself
+  await assertFails(
+    bobDb.collection("groups").doc("g_admin").update({
+      adminUids: [ALICE, BOB],
+      updatedAt: past(900),
+    })
+  );
+  // Creator Alice promotes Bob to admin
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("g_admin").update({
+      adminUids: [ALICE, BOB],
+      updatedAt: past(800),
+    })
+  );
+  // Promoted admin Bob can update description and remove Eve
+  await assertSucceeds(
+    bobDb.collection("groups").doc("g_admin").update({
+      description: "Updated by admin Bob",
+      updatedAt: past(700),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("groups").doc("g_admin").update({
+      memberUids: [ALICE, BOB],
+      updatedAt: past(600),
+    })
+  );
+});
+
 

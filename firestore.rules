@@ -73,11 +73,35 @@ service cloud.firestore {
     }
 
     function isValidWallpaperId(val) {
-      return val is string && val in ['DEFAULT', 'MIDNIGHT_STARS', 'OCEAN_DEPTH', 'AURORA', 'ROSE_DUSK', 'FOREST_MIST', 'WARM_SAND', 'AMOLED', 'CUSTOM'];
+      return val is string && val in [
+        'DEFAULT', 'MIDNIGHT_STARS', 'OCEAN_DEPTH', 'AURORA', 'ROSE_DUSK', 'FOREST_MIST', 'WARM_SAND', 'AMOLED', 'CUSTOM',
+        'ANIME_SAKURA', 'ANIME_CYBER', 'ANIME_STARLIGHT', 'ANIME_SUNSET', 'ANIME_SPIRIT'
+      ];
     }
 
     function isValidCoverPreset(val) {
       return val is string && val in ['DEFAULT', 'AURORA', 'OCEAN_GLOW', 'SUNSET_NEBULA', 'VIOLET_COSMOS', 'EMERALD_NIGHT', 'ROSE_DUSK', 'MIDNIGHT_GOLD', 'CUSTOM'];
+    }
+
+    function isValidProfileVisibility(val) {
+      return val is string && val in ['EVERYONE', 'FRIENDS', 'NOBODY'];
+    }
+
+    function isValidCoverOffset(val) {
+      return val is number && val >= -1.0 && val <= 1.0;
+    }
+
+    function isValidCoverScale(val) {
+      return val is number && val >= 1.0 && val <= 3.0;
+    }
+
+    function isGroupAdmin(data) {
+      return data.creatorUid == request.auth.uid ||
+             ('adminUids' in data && data.adminUids is list && request.auth.uid in data.adminUids);
+    }
+
+    function isValidStringList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
     }
 
     // --- Entity Validation Blueprints ---
@@ -90,9 +114,14 @@ service cloud.firestore {
              (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 120000)) &&
              (!('coverPreset' in data) || isValidCoverPreset(data.coverPreset)) &&
              (!('coverData' in data) || (data.coverData is string && data.coverData.size() <= 220000)) &&
+             (!('coverOffsetX' in data) || isValidCoverOffset(data.coverOffsetX)) &&
+             (!('coverOffsetY' in data) || isValidCoverOffset(data.coverOffsetY)) &&
+             (!('coverScale' in data) || isValidCoverScale(data.coverScale)) &&
              data.online is bool &&
              isValidPastOrNow(data.lastSeen) &&
              data.showOnlineStatus is bool &&
+             (!('showLastSeen' in data) || data.showLastSeen is bool) &&
+             (!('profileVisibility' in data) || isValidProfileVisibility(data.profileVisibility)) &&
              data.discoverable is bool &&
              (!('banned' in data) || data.banned is bool) &&
              (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 200)) &&
@@ -111,6 +140,9 @@ service cloud.firestore {
              data.rememberSession is bool &&
              data.blockedUids is list && data.blockedUids.size() <= 100 &&
              (data.blockedUids.size() == 0 || data.blockedUids[0] is string) &&
+             (!('fcmTokens' in data) || isValidStringList(data.fcmTokens, 10)) &&
+             (!('pinnedChatIds' in data) || isValidStringList(data.pinnedChatIds, 50)) &&
+             (!('archivedChatIds' in data) || isValidStringList(data.archivedChatIds, 50)) &&
              isValidPastOrNow(data.createdAt) &&
              isValidPastOrNow(data.updatedAt);
     }
@@ -177,9 +209,11 @@ service cloud.firestore {
 
     function isValidGroup(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
              (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 120000)) &&
              data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128 &&
              isValidGroupMembers(data.memberUids) &&
+             (!('adminUids' in data) || isValidStringList(data.adminUids, 30)) &&
              data.lastMessageText is string && data.lastMessageText.size() <= 400 &&
              data.lastMessageType is string && data.lastMessageType in ['TEXT', 'IMAGE', 'VIDEO', 'VOICE', 'FILE', 'DELETED', 'CALL'] &&
              data.lastSenderUid is string && data.lastSenderUid.size() <= 128 &&
@@ -245,7 +279,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'fullName', 'fullNameLower', 'username', 'bio', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'coverPreset', 'coverData', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'coverPreset', 'coverData', 'coverOffsetX', 'coverOffsetY', 'coverScale', 'online', 'lastSeen', 'showOnlineStatus', 'showLastSeen', 'profileVisibility', 'discoverable', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -255,7 +289,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          (isOwner(userId) &&
                           existing().get('banned', false) != true &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'coverPreset', 'coverData', 'online', 'lastSeen', 'showOnlineStatus', 'discoverable', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'fullNameLower', 'username', 'bio', 'photoData', 'coverPreset', 'coverData', 'coverOffsetX', 'coverOffsetY', 'coverScale', 'online', 'lastSeen', 'showOnlineStatus', 'showLastSeen', 'profileVisibility', 'discoverable', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['discoverable', 'banned', 'banReason', 'bannedAt', 'updatedAt']))
                        );
@@ -294,7 +328,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'email', 'notifyMessages', 'readReceipts', 'darkMode', 'rememberSession', 'blockedUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'email', 'phone', 'notifyMessages', 'readReceipts', 'darkMode', 'rememberSession', 'blockedUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'phone', 'notifyMessages', 'readReceipts', 'darkMode', 'rememberSession', 'blockedUids', 'fcmTokens', 'pinnedChatIds', 'archivedChatIds', 'createdAt', 'updatedAt']) &&
                        isValidPrivateUser(incoming());
 
       allow update: if isOwner(userId) &&
@@ -303,7 +337,7 @@ service cloud.firestore {
                        isValidPrivateUser(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'notifyMessages', 'readReceipts', 'darkMode', 'rememberSession', 'blockedUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'notifyMessages', 'readReceipts', 'darkMode', 'rememberSession', 'blockedUids', 'fcmTokens', 'pinnedChatIds', 'archivedChatIds', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -324,6 +358,32 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // --- 2c. Active Login Sessions (Owner-Only) ---
+      match /sessions/{sessionId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().deviceName is string && incoming().deviceName.size() >= 1 && incoming().deviceName.size() <= 80 &&
+                         incoming().platform is string && incoming().platform.size() >= 1 && incoming().platform.size() <= 32 &&
+                         incoming().revoked is bool &&
+                         isValidPastOrNow(incoming().lastActiveAt) &&
+                         isValidPastOrNow(incoming().createdAt) &&
+                         incoming().keys().hasAll(['deviceName', 'platform', 'revoked', 'lastActiveAt', 'createdAt']) &&
+                         incoming().keys().hasOnly(['deviceName', 'platform', 'revoked', 'lastActiveAt', 'createdAt']);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().deviceName is string && incoming().deviceName.size() >= 1 && incoming().deviceName.size() <= 80 &&
+                         incoming().platform is string && incoming().platform.size() >= 1 && incoming().platform.size() <= 32 &&
+                         incoming().revoked is bool &&
+                         isValidPastOrNow(incoming().lastActiveAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'platform', 'revoked', 'lastActiveAt']);
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
       }
     }
 
@@ -519,7 +579,7 @@ service cloud.firestore {
                        incoming().creatorUid == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().keys().hasAll(['name', 'creatorUid', 'memberUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'lastMessageAt', 'unreadBy', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'photoData', 'creatorUid', 'memberUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'lastSenderName', 'lastMessageAt', 'unreadBy', 'themeId', 'wallpaperId', 'wallpaperData', 'nicknames', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['name', 'description', 'photoData', 'creatorUid', 'memberUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'lastSenderName', 'lastMessageAt', 'unreadBy', 'themeId', 'wallpaperId', 'wallpaperData', 'nicknames', 'createdAt', 'updatedAt']);
 
       allow update: if isNotBanned() &&
                        isValidId(groupId) &&
@@ -530,9 +590,11 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderUid', 'lastSenderName', 'lastMessageAt', 'unreadBy', 'updatedAt']) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['unreadBy', 'updatedAt']) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['themeId', 'wallpaperId', 'wallpaperData', 'nicknames', 'updatedAt']) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoData', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'photoData', 'updatedAt']) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['adminUids', 'updatedAt']) && isGroupAdmin(existing())) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'adminUids', 'updatedAt']) && isGroupAdmin(existing())) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) && (
-                           existing().creatorUid == request.auth.uid ||
+                           isGroupAdmin(existing()) ||
                            incoming().memberUids.hasAll(existing().memberUids) ||
                            (existing().memberUids.hasAll(incoming().memberUids) &&
                             incoming().memberUids.size() == existing().memberUids.size() - 1 &&
@@ -652,6 +714,73 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && existing().senderUid == request.auth.uid;
       }
+    }
+
+    // --- 10. 24-Hour Stories ---
+    match /stories/{storyId} {
+      allow get: if isSignedIn() && isValidId(storyId);
+      allow list: if isSignedIn() && request.query.limit <= 50;
+
+      allow create: if isNotBanned() &&
+                       isValidId(storyId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().mediaType is string && incoming().mediaType in ['TEXT', 'IMAGE'] &&
+                       incoming().text is string && incoming().text.size() <= 240 &&
+                       (!('imageData' in incoming()) || (incoming().imageData is string && incoming().imageData.size() <= 240000)) &&
+                       incoming().bgPreset is string && incoming().bgPreset.size() <= 32 &&
+                       isValidStringList(incoming().viewerUids, 100) &&
+                       isValidPastOrNow(incoming().createdAt) &&
+                       isValidPastOrNow(incoming().updatedAt) &&
+                       incoming().keys().hasAll(['uid', 'mediaType', 'text', 'bgPreset', 'viewerUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'mediaType', 'text', 'imageData', 'bgPreset', 'viewerUids', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids', 'updatedAt']) &&
+                       isValidStringList(incoming().viewerUids, 100) &&
+                       isValidPastOrNow(incoming().updatedAt) &&
+                       incoming().viewerUids.hasAll(existing().viewerUids) &&
+                       request.auth.uid in incoming().viewerUids &&
+                       incoming().viewerUids.size() <= existing().viewerUids.size() + 1;
+
+      allow delete: if isSignedIn() && isValidId(storyId) && existing().uid == request.auth.uid;
+    }
+
+    // --- 11. User Reports (Reporter create/read own, Admin read/update status) ---
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        existing().reporterUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (existing().reporterUid == request.auth.uid && request.query.limit <= 30) ||
+        (isAdmin() && request.query.limit <= 100)
+      );
+
+      allow create: if isNotBanned() &&
+                       isValidId(reportId) &&
+                       incoming().reporterUid == request.auth.uid &&
+                       incoming().targetUid is string && incoming().targetUid.size() >= 1 && incoming().targetUid.size() <= 128 &&
+                       incoming().targetUid != request.auth.uid &&
+                       incoming().reason is string && incoming().reason.size() >= 2 && incoming().reason.size() <= 80 &&
+                       incoming().details is string && incoming().details.size() <= 500 &&
+                       incoming().status == 'OPEN' &&
+                       isValidPastOrNow(incoming().createdAt) &&
+                       isValidPastOrNow(incoming().updatedAt) &&
+                       incoming().keys().hasAll(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['reporterUid', 'targetUid', 'reason', 'details', 'status', 'createdAt', 'updatedAt']);
+
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().reporterUid == existing().reporterUid &&
+                       incoming().targetUid == existing().targetUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status is string && incoming().status in ['OPEN', 'REVIEWED', 'RESOLVED'] &&
+                       isValidPastOrNow(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
     }
   }
 }
