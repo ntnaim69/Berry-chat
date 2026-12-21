@@ -285,6 +285,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterUid", "targetUid", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "Novel": {
+      "title": "Novel",
+      "description": "Community-published story/chapter for the Novel Poro reader.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "author": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "genre": { "type": "string" },
+        "language": { "type": "string", "enum": ["Bangla", "English"] },
+        "summary": { "type": "string" },
+        "coverPreset": { "type": "string" },
+        "chapterTitle": { "type": "string" },
+        "chapterBody": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "author", "authorUid", "genre", "language", "summary", "coverPreset", "chapterTitle", "chapterBody", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -363,6 +382,10 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/UserReport" },
       "description": "User moderation reports (reporter create/read own, admin manage)."
+    },
+    "/novels/{novelId}": {
+      "schema": { "$ref": "#/entities/Novel" },
+      "description": "Community-published stories for the Novel Poro reader."
     }
   }
 }

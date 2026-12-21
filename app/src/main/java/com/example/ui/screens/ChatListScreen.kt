@@ -34,17 +34,20 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonSearch
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +64,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -172,6 +177,7 @@ fun ChatListScreen(
     onOpenChat: (String) -> Unit,
     onOpenGroup: (String) -> Unit = {},
     onOpenNaimAi: () -> Unit = {},
+    onOpenNovels: () -> Unit = {},
     onOpenCallHistory: () -> Unit = {},
     onSaveNote: (String) -> Unit = {},
     onDeleteNote: () -> Unit = {},
@@ -205,6 +211,7 @@ fun ChatListScreen(
     var showArchived by remember { mutableStateOf(false) }
     var showStoryComposer by remember { mutableStateOf(false) }
     var viewingStories by remember { mutableStateOf<List<StoryItem>?>(null) }
+    var showStoryNoteChooser by remember { mutableStateOf(false) }
 
     LaunchedEffect(searchOpen) {
         if (searchOpen) {
@@ -681,7 +688,7 @@ fun ChatListScreen(
                     }
                     val discoverOthers = discoverablePeople.filter { !friendUids.contains(it.uid) }
                     item(key = "people_title") {
-                        DarkSectionLabel("PEOPLE ON BERRY CHAT (${discoverOthers.size})")
+                        DarkSectionLabel("PEOPLE ON MY CHAT (${discoverOthers.size})")
                     }
                     if (discoverOthers.isEmpty()) {
                         item(key = "people_none") {
@@ -781,31 +788,23 @@ fun ChatListScreen(
                 }
 
                 else -> {
-                    // Notes & Active Horizontal Strip on Home tab
+                    // Unified 24h Notes & Stories Strip
                     if (bottomTab == HomeBottomTab.HOME) {
-                        item(key = "active_strip") {
-                            DarkActiveStrip(
+                        item(key = "unified_stories_notes_strip") {
+                            StoriesAndNotesStrip(
                                 myProfile = myProfile,
                                 myNote = notes[myProfile.uid]?.takeIf { it.isActive() },
                                 notes = notes,
+                                stories = stories,
                                 people = stripPeople,
+                                profileCache = profileCache,
                                 onEditMyNote = { showNoteComposer = true },
+                                onOpenMyChooser = { showStoryNoteChooser = true },
                                 onViewNote = { profile, note -> viewingNote = profile to note },
+                                onViewStories = { list -> viewingStories = list },
                                 onOpenChat = onOpenChat,
                             )
                         }
-                    }
-
-                    // 24h Stories Strip
-                    item(key = "stories_strip") {
-                        StoriesStrip(
-                            myUid = myProfile.uid,
-                            myProfile = myProfile,
-                            stories = stories,
-                            profileCache = profileCache,
-                            onAddStoryClick = { showStoryComposer = true },
-                            onStoryGroupClick = { list -> viewingStories = list },
-                        )
                     }
 
                     // Archived chats toggle chip
@@ -908,7 +907,7 @@ fun ChatListScreen(
                                 }
                                 if (discoverablePeople.isNotEmpty()) {
                                     item(key = "suggested_header") {
-                                        DarkSectionLabel("PEOPLE ON BERRY CHAT")
+                                        DarkSectionLabel("PEOPLE ON MY CHAT")
                                     }
                                     items(discoverablePeople.take(10), key = { "sug_${it.uid}" }) { user ->
                                         DarkPersonRow(
@@ -979,7 +978,7 @@ fun ChatListScreen(
                 label = "Home",
                 icon = Icons.Rounded.Home,
                 selectedIcon = Icons.Rounded.Home,
-                badgeCount = 0L,
+                badgeCount = totalUnread,
                 testTag = "nav_home",
                 onClick = {
                     bottomTab = HomeBottomTab.HOME
@@ -996,16 +995,12 @@ fun ChatListScreen(
                 onClick = { bottomTab = HomeBottomTab.PEOPLE },
             ),
             LiquidNavItem(
-                label = "Chats",
-                icon = Icons.Rounded.ChatBubbleOutline,
-                selectedIcon = Icons.Rounded.ChatBubble,
-                badgeCount = totalUnread,
-                testTag = "nav_chats",
-                onClick = {
-                    bottomTab = HomeBottomTab.CHATS
-                    subTab = HomeSubTab.CHATS
-                    searchOpen = false
-                },
+                label = "Novel",
+                icon = Icons.Rounded.MenuBook,
+                selectedIcon = Icons.Rounded.AutoStories,
+                badgeCount = 0L,
+                testTag = "nav_novels",
+                onClick = onOpenNovels,
             ),
             LiquidNavItem(
                 label = "Settings",
@@ -1019,7 +1014,7 @@ fun ChatListScreen(
         val selectedNavIndex = when (bottomTab) {
             HomeBottomTab.HOME -> 0
             HomeBottomTab.PEOPLE -> 1
-            HomeBottomTab.CHATS -> 2
+            HomeBottomTab.CHATS -> 0
         }
         LiquidGlassBottomNav(
             items = navItems,
@@ -1086,6 +1081,81 @@ fun ChatListScreen(
             onDismiss = { viewingStories = null },
         )
     }
+
+    if (showStoryNoteChooser) {
+        val myStories = stories.filter { it.uid == myProfile.uid }
+        val hasNote = notes[myProfile.uid]?.takeIf { it.isActive() } != null
+        AlertDialog(
+            onDismissRequest = { showStoryNoteChooser = false },
+            containerColor = Color(0xFF0C1B3B),
+            title = { Text("Share a moment", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (myStories.isNotEmpty()) {
+                        Surface(
+                            onClick = {
+                                showStoryNoteChooser = false
+                                viewingStories = myStories
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF152955),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = Color(0xFFF472B6))
+                                Text("View my story (${myStories.size})", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            showStoryNoteChooser = false
+                            showStoryComposer = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF152955),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chooser_add_story"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = BerryNeonCyan)
+                            Text("Add 24h Story", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            showStoryNoteChooser = false
+                            showNoteComposer = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF152955),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chooser_edit_note"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.EditNote, contentDescription = null, tint = Color(0xFFA855F7))
+                            Text(if (hasNote) "Edit 24h Note" else "Post 24h Note", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStoryNoteChooser = false }) {
+                    Text("Close", color = InkMutedBlue)
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -1150,51 +1220,100 @@ private fun SubTabItem(
 }
 
 @Composable
-private fun DarkActiveStrip(
+private fun StoriesAndNotesStrip(
     myProfile: PublicProfile,
     myNote: UserNote?,
     notes: Map<String, UserNote>,
+    stories: List<StoryItem>,
     people: List<PublicProfile>,
+    profileCache: Map<String, PublicProfile>,
     onEditMyNote: () -> Unit,
+    onOpenMyChooser: () -> Unit,
     onViewNote: (PublicProfile, UserNote) -> Unit,
+    onViewStories: (List<StoryItem>) -> Unit,
     onOpenChat: (String) -> Unit,
 ) {
+    val storiesByUid = remember(stories) { stories.groupBy { it.uid } }
+    val myStories = storiesByUid[myProfile.uid].orEmpty()
+
+    // Merge everyone who has a story, an active note, or is in the active strip
+    val combinedUsers = remember(people, storiesByUid, notes, profileCache, myProfile.uid) {
+        val map = linkedMapOf<String, PublicProfile?>()
+        // Story owners first so new stories are easy to spot
+        storiesByUid.keys.filter { it != myProfile.uid }.forEach { uid ->
+            map[uid] = profileCache[uid] ?: people.firstOrNull { it.uid == uid }
+        }
+        // Active note authors next
+        notes.values.filter { it.isActive() && it.uid != myProfile.uid }.forEach { n ->
+            if (!map.containsKey(n.uid)) {
+                map[n.uid] = profileCache[n.uid] ?: people.firstOrNull { it.uid == n.uid }
+            }
+        }
+        // Active/discoverable people last
+        people.filter { it.uid != myProfile.uid }.forEach { p ->
+            map.putIfAbsent(p.uid, p)
+        }
+        map.entries.toList()
+    }
+
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "me_note") {
+        item(key = "me_unified") {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(74.dp)
-                    .clickable(onClick = onEditMyNote)
-                    .testTag("strip_my_note"),
+                    .width(76.dp)
+                    .testTag("strip_my_story_note"),
             ) {
-                NoteBubblePill(
-                    text = myNote?.text ?: "Note…",
-                    isPlaceholder = myNote == null,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Box(contentAlignment = Alignment.BottomEnd) {
-                    BerryAvatar(
-                        photoData = myProfile.photoData,
-                        displayName = myProfile.fullName,
-                        size = 56.dp,
-                        showOnline = false,
-                        borderColor = ObsidianNavy,
+                Box(modifier = Modifier.clickable(onClick = onEditMyNote)) {
+                    NoteBubblePill(
+                        text = myNote?.text ?: "Note…",
+                        isPlaceholder = myNote == null,
                     )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    contentAlignment = Alignment.BottomEnd,
+                    modifier = Modifier.clickable(onClick = onOpenMyChooser),
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(62.dp)
+                            .border(
+                                width = if (myStories.isNotEmpty()) 2.5.dp else 1.5.dp,
+                                brush = Brush.linearGradient(
+                                    if (myStories.isNotEmpty()) {
+                                        listOf(Color(0xFFEC4899), Color(0xFFA855F7), BerryNeonCyan)
+                                    } else {
+                                        listOf(BerryNeonCyan.copy(alpha = 0.55f), BerryBlue.copy(alpha = 0.55f))
+                                    },
+                                ),
+                                shape = CircleShape,
+                            )
+                            .padding(3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BerryAvatar(
+                            photoData = myProfile.photoData,
+                            displayName = myProfile.fullName,
+                            size = 54.dp,
+                            showOnline = false,
+                            borderColor = ObsidianNavy,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(21.dp)
                             .clip(CircleShape)
-                            .background(BerryBlue)
+                            .background(Brush.linearGradient(listOf(BerryBlue, Color(0xFFEC4899))))
                             .border(2.dp, ObsidianNavy, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.cd_leave_note),
+                            contentDescription = "Add story or note",
                             tint = Color.White,
                             modifier = Modifier.size(13.dp),
                         )
@@ -1202,7 +1321,7 @@ private fun DarkActiveStrip(
                 }
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
-                    text = "Your Note",
+                    text = if (myStories.isNotEmpty()) "Your story" else "You",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = Color.White,
                     maxLines = 1,
@@ -1210,31 +1329,36 @@ private fun DarkActiveStrip(
                 )
             }
         }
-        items(people, key = { "strip_${it.uid}" }) { person ->
-            val isOnlineNow = person.online && person.showOnlineStatus
-            val activeNote = notes[person.uid]?.takeIf { it.isActive() }
+
+        items(combinedUsers, key = { "unified_${it.key}" }) { (uid, maybePerson) ->
+            val person = maybePerson
+            val name = person?.fullName?.ifBlank { "Friend" } ?: "Friend"
+            val isOnlineNow = person?.online == true && person.showOnlineStatus
+            val activeNote = notes[uid]?.takeIf { it.isActive() }
+            val userStories = storiesByUid[uid].orEmpty()
+            val hasUnseenStory = userStories.any { !it.viewerUids.contains(myProfile.uid) }
+
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .width(74.dp)
-                    .clickable {
-                        if (activeNote != null) onViewNote(person, activeNote)
-                        else onOpenChat(person.uid)
-                    },
+                modifier = Modifier.width(76.dp),
             ) {
-                if (activeNote != null) {
-                    NoteBubblePill(text = activeNote.text, isPlaceholder = false)
+                if (activeNote != null && person != null) {
+                    Box(modifier = Modifier.clickable { onViewNote(person, activeNote) }) {
+                        NoteBubblePill(text = activeNote.text, isPlaceholder = false)
+                    }
                 } else {
                     Spacer(modifier = Modifier.height(26.dp))
                 }
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(62.dp)
                         .border(
-                            width = 2.dp,
+                            width = if (userStories.isNotEmpty()) 2.5.dp else 2.dp,
                             brush = Brush.linearGradient(
                                 when {
+                                    hasUnseenStory -> listOf(Color(0xFFEC4899), Color(0xFFA855F7), BerryNeonCyan)
+                                    userStories.isNotEmpty() -> listOf(InkMutedBlue.copy(alpha = 0.7f), DarkBorder)
                                     activeNote != null -> listOf(Color(0xFFA855F7), BerryNeonCyan)
                                     isOnlineNow -> listOf(BerryNeonCyan, BerryBlue)
                                     else -> listOf(DarkBorder, DarkBorder)
@@ -1242,32 +1366,44 @@ private fun DarkActiveStrip(
                             ),
                             shape = CircleShape,
                         )
-                        .padding(3.dp),
+                        .padding(3.dp)
+                        .clickable {
+                            when {
+                                userStories.isNotEmpty() -> onViewStories(userStories)
+                                activeNote != null && person != null -> onViewNote(person, activeNote)
+                                else -> onOpenChat(uid)
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     BerryAvatar(
-                        photoData = person.photoData,
-                        displayName = person.fullName,
-                        size = 50.dp,
+                        photoData = person?.photoData,
+                        displayName = name,
+                        size = 54.dp,
                         showOnline = isOnlineNow,
                         borderColor = ObsidianNavy,
                     )
                 }
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
-                    text = person.fullName.substringBefore(" "),
+                    text = name.substringBefore(" "),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (isOnlineNow) "Now" else formatLastSeen(false, person.showOnlineStatus, person.lastSeen)
-                        .removePrefix("Active ")
-                        .removeSuffix(" ago")
-                        .take(8),
+                    text = when {
+                        userStories.isNotEmpty() -> if (userStories.size > 1) "${userStories.size} stories" else "Story"
+                        isOnlineNow -> "Now"
+                        person != null -> formatLastSeen(false, person.showOnlineStatus, person.lastSeen)
+                            .removePrefix("Active ")
+                            .removeSuffix(" ago")
+                            .take(8)
+                        else -> ""
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = InkMutedBlue,
+                    color = if (hasUnseenStory) Color(0xFFF472B6) else InkMutedBlue,
                     maxLines = 1,
                 )
             }

@@ -782,5 +782,45 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(reportId);
     }
+
+    // --- 12. Community Novels (Novel Poro reader) ---
+    match /novels/{novelId} {
+      allow get: if isSignedIn() && isValidId(novelId);
+      allow list: if isSignedIn() && request.query.limit <= 50;
+
+      allow create: if isNotBanned() &&
+                       isValidId(novelId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 80 &&
+                       incoming().author is string && incoming().author.size() >= 1 && incoming().author.size() <= 60 &&
+                       incoming().genre is string && incoming().genre.size() <= 32 &&
+                       incoming().language is string && incoming().language in ['Bangla', 'English'] &&
+                       incoming().summary is string && incoming().summary.size() <= 300 &&
+                       incoming().coverPreset is string && incoming().coverPreset.size() <= 32 &&
+                       incoming().chapterTitle is string && incoming().chapterTitle.size() >= 1 && incoming().chapterTitle.size() <= 80 &&
+                       incoming().chapterBody is string && incoming().chapterBody.size() >= 20 && incoming().chapterBody.size() <= 12000 &&
+                       isValidPastOrNow(incoming().createdAt) &&
+                       isValidPastOrNow(incoming().updatedAt) &&
+                       incoming().keys().hasAll(['title', 'author', 'authorUid', 'genre', 'language', 'summary', 'coverPreset', 'chapterTitle', 'chapterBody', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'author', 'authorUid', 'genre', 'language', 'summary', 'coverPreset', 'chapterTitle', 'chapterBody', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isNotBanned() &&
+                       isValidId(novelId) &&
+                       existing().authorUid == request.auth.uid &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 80 &&
+                       incoming().genre is string && incoming().genre.size() <= 32 &&
+                       incoming().language is string && incoming().language in ['Bangla', 'English'] &&
+                       incoming().summary is string && incoming().summary.size() <= 300 &&
+                       incoming().coverPreset is string && incoming().coverPreset.size() <= 32 &&
+                       incoming().chapterTitle is string && incoming().chapterTitle.size() >= 1 && incoming().chapterTitle.size() <= 80 &&
+                       incoming().chapterBody is string && incoming().chapterBody.size() >= 20 && incoming().chapterBody.size() <= 12000 &&
+                       isValidPastOrNow(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'genre', 'language', 'summary', 'coverPreset', 'chapterTitle', 'chapterBody', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(novelId) && existing().authorUid == request.auth.uid;
+    }
   }
 }

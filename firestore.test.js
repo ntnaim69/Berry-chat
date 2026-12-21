@@ -957,4 +957,125 @@ test("Stories, reports, login sessions, privacy/cover framing, pin/archive, FCM 
   );
 });
 
+test("Community novels enforce bounded reads, field validation, and author-only edits/deletes", async () => {
+  const anonDb = dbFor(null);
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const ts = past(5000);
+
+  const validNovel = {
+    title: "মেঘের ওপারে",
+    author: "Alice",
+    authorUid: ALICE,
+    genre: "Romance",
+    language: "Bangla",
+    summary: "বৃষ্টিভেজা সন্ধ্যার একটি ছোট্ট গল্প।",
+    coverPreset: "STARLIGHT",
+    chapterTitle: "পর্ব ১",
+    chapterBody: "সন্ধ্যার আকাশে তখন গভীর নীল মেঘ জমে উঠেছিল, আর দূর থেকে ভেসে আসছিল ট্রেনের হুইসেল।",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated cannot read/list novels
+  await assertFails(anonDb.collection("novels").limit(10).get());
+
+  // Invalid language or too-short body rejected
+  await assertFails(aliceDb.collection("novels").doc("nov_bad_lang").set({ ...validNovel, language: "French" }));
+  await assertFails(aliceDb.collection("novels").doc("nov_short").set({ ...validNovel, chapterBody: "Short" }));
+
+  // Spoofed authorUid rejected
+  await assertFails(bobDb.collection("novels").doc("nov_spoof").set(validNovel));
+
+  // Valid create succeeds
+  await assertSucceeds(aliceDb.collection("novels").doc("nov_1").set(validNovel));
+
+  // Bounded list (<=50) succeeds, unbounded or >50 fails
+  await assertSucceeds(bobDb.collection("novels").limit(50).get());
+  await assertFails(bobDb.collection("novels").limit(100).get());
+  await assertFails(bobDb.collection("novels").get());
+
+  // Outsider cannot update or delete Alice's novel
+  await assertFails(bobDb.collection("novels").doc("nov_1").update({ title: "Hijacked", updatedAt: past(500) }));
+  await assertFails(bobDb.collection("novels").doc("nov_1").delete());
+
+  // Author can update and delete
+  await assertSucceeds(aliceDb.collection("novels").doc("nov_1").update({ title: "মেঘের ওপারে (নতুন)", updatedAt: past(500) }));
+  await assertSucceeds(aliceDb.collection("novels").doc("nov_1").delete());
+});
+
+test("Atomic dot-notation unreadBy increment and typingBy updates succeed for conversations and groups", async () => {
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const ts = past(5000);
+  const firebaseCompat = require(
+    require.resolve("firebase/compat/app", { paths: [require.resolve("@firebase/rules-unit-testing")] })
+  ).default;
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(CONV_ID).set({
+      memberUids: [ALICE, BOB],
+      lastMessageText: "Hi",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastMessageAt: ts,
+      unreadBy: { [ALICE]: 0, [BOB]: 1 },
+      typingBy: { [ALICE]: false, [BOB]: true },
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Atomic dot-notation update preserves Bob's typingBy=true and increments unreadBy.bob to 2
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(CONV_ID).update({
+      lastMessageText: "Hi again",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastMessageAt: past(1000),
+      [`unreadBy.${ALICE}`]: 0,
+      [`unreadBy.${BOB}`]: firebaseCompat.firestore.FieldValue.increment(1),
+      [`typingBy.${ALICE}`]: false,
+      updatedAt: past(1000),
+    })
+  );
+
+  const convAfter = (await bobDb.collection("conversations").doc(CONV_ID).get()).data();
+  if (convAfter.unreadBy[BOB] !== 2) {
+    throw new Error(`Expected unreadBy.bob == 2, got ${convAfter.unreadBy[BOB]}`);
+  }
+  if (convAfter.typingBy[BOB] !== true) {
+    throw new Error(`Expected partner typingBy.bob to stay true, got ${convAfter.typingBy[BOB]}`);
+  }
+
+  // Group atomic dot-notation increment
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("g_inc").set({
+      name: "Fast Chat",
+      creatorUid: ALICE,
+      memberUids: [ALICE, BOB],
+      lastMessageText: "Created",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastSenderName: "Alice",
+      lastMessageAt: ts,
+      unreadBy: { [ALICE]: 0, [BOB]: 1 },
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("groups").doc("g_inc").update({
+      lastMessageText: "Yo!",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE,
+      lastSenderName: "Alice",
+      lastMessageAt: past(500),
+      [`unreadBy.${ALICE}`]: 0,
+      [`unreadBy.${BOB}`]: firebaseCompat.firestore.FieldValue.increment(1),
+      updatedAt: past(500),
+    })
+  );
+});
+
 

@@ -81,7 +81,7 @@ fun BannedAccountScreen(
                 )
 
                 Text(
-                    text = "Your Berry Chat account has been restricted by an administrator and cannot send messages or use chat features.",
+                    text = "Your My Chat account has been restricted by an administrator and cannot send messages or use chat features.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFB4C5E4),
                     textAlign = TextAlign.Center,

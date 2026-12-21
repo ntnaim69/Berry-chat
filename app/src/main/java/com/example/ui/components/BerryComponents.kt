@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -241,7 +242,7 @@ fun OfflineBanner(
     }
 }
 
-enum class DeliveryReceipt { SENT, DELIVERED, SEEN }
+enum class DeliveryReceipt { PENDING, SENT, DELIVERED, SEEN }
 
 @Composable
 fun MessageStatusTicks(
@@ -250,11 +251,20 @@ fun MessageStatusTicks(
     modifier: Modifier = Modifier,
 ) {
     val berryColors = BerryTheme.colors
-    val icon = if (receipt == DeliveryReceipt.SENT) Icons.Rounded.Check else Icons.Rounded.DoneAll
-    val tint = if (receipt == DeliveryReceipt.SEEN) berryColors.neonCyan else tintDefault
+    val icon = when (receipt) {
+        DeliveryReceipt.PENDING -> Icons.Rounded.Schedule
+        DeliveryReceipt.SENT -> Icons.Rounded.Check
+        DeliveryReceipt.DELIVERED, DeliveryReceipt.SEEN -> Icons.Rounded.DoneAll
+    }
+    val tint = when (receipt) {
+        DeliveryReceipt.PENDING -> tintDefault.copy(alpha = 0.72f)
+        DeliveryReceipt.SEEN -> berryColors.neonCyan
+        else -> tintDefault
+    }
     Icon(
         imageVector = icon,
         contentDescription = when (receipt) {
+            DeliveryReceipt.PENDING -> "Sending"
             DeliveryReceipt.SENT -> "Sent"
             DeliveryReceipt.DELIVERED -> "Delivered"
             DeliveryReceipt.SEEN -> "Seen"

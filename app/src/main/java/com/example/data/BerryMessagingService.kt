@@ -10,7 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Receives Firebase Cloud Messaging pushes so Berry Chat can deliver alerts
+ * Receives Firebase Cloud Messaging pushes so My Chat can deliver alerts
  * even while the app is backgrounded or closed (requires server-side FCM sender
  * configured in Firebase Cloud Functions or Firebase Console).
  */
@@ -37,7 +37,7 @@ class BerryMessagingService : FirebaseMessagingService() {
         when (type) {
             "CALL" -> {
                 val callId = data["callId"].orEmpty()
-                val callerName = data["callerName"] ?: message.notification?.title ?: "Berry Chat"
+                val callerName = data["callerName"] ?: message.notification?.title ?: "My Chat"
                 val isVideo = data["callType"] == "VIDEO"
                 if (callId.isNotBlank()) {
                     ChatNotificationHelper.showIncomingCallNotification(
@@ -68,7 +68,7 @@ class BerryMessagingService : FirebaseMessagingService() {
             else -> {
                 val partnerUid = data["partnerUid"].orEmpty()
                 val convId = data["conversationId"].orEmpty().ifBlank { partnerUid.ifBlank { "berry_push" } }
-                val title = data["senderName"] ?: message.notification?.title ?: "Berry Chat"
+                val title = data["senderName"] ?: message.notification?.title ?: "My Chat"
                 val body = data["body"] ?: message.notification?.body ?: "New message"
                 ChatNotificationHelper.showMessageNotification(
                     context = applicationContext,

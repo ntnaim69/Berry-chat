@@ -75,7 +75,7 @@ class BerrySocialViewModel(
     private var notifyMessagesEnabled = true
     private var blockedUidsSet: Set<String> = emptySet()
     private var isAppForeground = true
-    private var callerNameResolver: (String) -> String = { "Berry Chat user" }
+    private var callerNameResolver: (String) -> String = { "My Chat user" }
     private val ringtonePlayer = RingtonePlayer(appContext)
     private var lastRingingCallId: String? = null
 

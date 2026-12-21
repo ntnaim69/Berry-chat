@@ -95,6 +95,12 @@ class BerryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppConfig.Default)
 
     private var typingClearJob: Job? = null
+    private var lastTypingPartnerUid: String? = null
+    private var lastTypingSent: Boolean = false
+    private var lastTypingSentAtMs: Long = 0L
+    private val inFlightReadMsgIds = mutableSetOf<String>()
+    private var inFlightUnreadConvId: String? = null
+    private var lastObservedMessagesPartner: String? = null
     private var initialConvLoaded = false
     private val lastNotifiedStamp = mutableMapOf<String, Long>()
     private val lastNotifiedText = mutableMapOf<String, String>()
@@ -250,9 +256,12 @@ class BerryViewModel(
     ) { partnerUid, _ -> partnerUid }
         .flatMapLatest { partnerUid ->
             if (partnerUid.isNullOrBlank()) {
+                lastObservedMessagesPartner = null
                 flowOf(LoadState.Success(emptyList()))
             } else {
                 val convId = buildConversationId(myUid, partnerUid)
+                val partnerChanged = lastObservedMessagesPartner != partnerUid
+                lastObservedMessagesPartner = partnerUid
                 repository.observeMessages(myUid, convId)
                     .retryWhen { cause, attempt ->
                         if (isTransientError(cause) && attempt < 6) {
@@ -263,7 +272,7 @@ class BerryViewModel(
                         }
                     }
                     .map<List<ChatMessage>, LoadState<List<ChatMessage>>> { LoadState.Success(it) }
-                    .onStart { emit(LoadState.Loading) }
+                    .onStart { if (partnerChanged) emit(LoadState.Loading) }
                     .catch { e ->
                         if (e is CancellationException) {
                             val root = e.cause
@@ -540,7 +549,7 @@ class BerryViewModel(
         viewModelScope.launch {
             repository.submitReport(myUid, targetUid, reason, details)
                 .onSuccess {
-                    emitMessage("Report submitted. Thank you for keeping Berry Chat safe.")
+                    emitMessage("Report submitted. Thank you for keeping My Chat safe.")
                     onDone()
                 }
                 .onFailure { emitMessage(it.message ?: "Could not submit report.") }
@@ -593,7 +602,10 @@ class BerryViewModel(
     ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        typingClearJob?.cancel()
+        lastTypingSent = false
         val replySender = replyTo?.let { resolveSenderName(it.senderUid) }
+        val knownConv = activeConversation.value?.takeIf { it.partnerUid(myUid) == partnerUid }
         viewModelScope.launch {
             val res = repository.sendMessage(
                 myUid = myUid,
@@ -602,6 +614,7 @@ class BerryViewModel(
                 text = clean,
                 replyTo = replyTo,
                 replySenderName = replySender,
+                knownConversation = knownConv,
             )
             res.onSuccess { onSent() }
                 .onFailure { emitMessage(it.message ?: "Failed to send message.") }
@@ -617,7 +630,10 @@ class BerryViewModel(
         replyTo: ChatMessage? = null,
         onDone: () -> Unit = {},
     ) {
+        typingClearJob?.cancel()
+        lastTypingSent = false
         val replySender = replyTo?.let { resolveSenderName(it.senderUid) }
+        val knownConv = activeConversation.value?.takeIf { it.partnerUid(myUid) == partnerUid }
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.sendMessage(
@@ -629,6 +645,7 @@ class BerryViewModel(
                 voiceDurationSec = voiceDurationSec,
                 replyTo = replyTo,
                 replySenderName = replySender,
+                knownConversation = knownConv,
             )
             _isBusy.value = false
             res.onSuccess { onDone() }
@@ -696,30 +713,62 @@ class BerryViewModel(
         val convId = buildConversationId(myUid, partnerUid)
         val conv = activeConversation.value?.takeIf { it.id == convId }
         val sendReceipts = myPrivateState.value?.readReceipts ?: true
-        val hasUnread = (conv?.unreadCountFor(myUid) ?: 0L) > 0L
-        val scopedMessages = messages.filter { it.conversationId == convId }
+        val needUnreadClear = (conv?.unreadCountFor(myUid) ?: 0L) > 0L && inFlightUnreadConvId != convId
+        val scopedMessages = messages.filter { msg ->
+            !msg.isPending &&
+                msg.conversationId == convId &&
+                msg.senderUid != myUid &&
+                !inFlightReadMsgIds.contains(msg.id) && (
+                !msg.deliveredTo.contains(myUid) ||
+                    (sendReceipts && !msg.seenBy.contains(myUid))
+                )
+        }
+        if (scopedMessages.isEmpty() && !needUnreadClear) return
+
+        val markedIds = scopedMessages.takeLast(40).map { it.id }
+        inFlightReadMsgIds.addAll(markedIds)
+        if (needUnreadClear) inFlightUnreadConvId = convId
+
         viewModelScope.launch {
-            repository.markMessagesDeliveredAndSeen(
-                conversationId = convId,
-                myUid = myUid,
-                partnerUid = partnerUid,
-                messages = scopedMessages,
-                sendReadReceipts = sendReceipts,
-                hasUnread = hasUnread,
-            )
+            try {
+                repository.markMessagesDeliveredAndSeen(
+                    conversationId = convId,
+                    myUid = myUid,
+                    partnerUid = partnerUid,
+                    messages = scopedMessages,
+                    sendReadReceipts = sendReceipts,
+                    hasUnread = needUnreadClear,
+                )
+            } finally {
+                inFlightReadMsgIds.removeAll(markedIds.toSet())
+                if (needUnreadClear && inFlightUnreadConvId == convId) {
+                    inFlightUnreadConvId = null
+                }
+            }
         }
     }
 
     fun onComposerTextChanged(partnerUid: String, hasText: Boolean) {
         if (activeConversation.value == null) return
+        val now = System.currentTimeMillis()
         typingClearJob?.cancel()
         if (hasText) {
-            setTyping(partnerUid, true)
+            val shouldSend = lastTypingPartnerUid != partnerUid || !lastTypingSent || (now - lastTypingSentAtMs) > 2_500L
+            if (shouldSend) {
+                lastTypingPartnerUid = partnerUid
+                lastTypingSent = true
+                lastTypingSentAtMs = now
+                setTyping(partnerUid, true)
+            }
             typingClearJob = viewModelScope.launch {
                 delay(3_200)
-                setTyping(partnerUid, false)
+                if (lastTypingSent && lastTypingPartnerUid == partnerUid) {
+                    lastTypingSent = false
+                    setTyping(partnerUid, false)
+                }
             }
-        } else {
+        } else if (lastTypingSent && lastTypingPartnerUid == partnerUid) {
+            lastTypingSent = false
             setTyping(partnerUid, false)
         }
     }
@@ -824,7 +873,7 @@ class BerryViewModel(
                 partnerUid,
                 _profileCache.value[partnerUid]?.fullName
                     ?: repository.getPublicProfileOnce(partnerUid)?.fullName
-                    ?: "Berry Chat",
+                    ?: "My Chat",
             )
             val preview = conv.lastMessageText.ifBlank { "New message" }
             val posted = ChatNotificationHelper.showMessageNotification(

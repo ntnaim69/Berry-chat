@@ -228,7 +228,7 @@ fun BerryWordmark(
                         fontWeight = FontWeight.ExtraBold,
                     ),
                 ) {
-                    append("Berry ")
+                    append("My ")
                 }
                 withStyle(
                     SpanStyle(

@@ -85,6 +85,7 @@ import com.example.ui.screens.ChatListScreen
 import com.example.ui.screens.GroupChatScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.NaimAiScreen
+import com.example.ui.screens.NovelsScreen
 import com.example.ui.screens.PrivateChatScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignUpScreen
@@ -408,7 +409,7 @@ private fun BerrySignedInApp(
             loadedProfile?.banned == true -> onSystemBarsChanged(true, true)
             isOnboarding -> onSystemBarsChanged(false, false)
             myProfileState !is LoadState.Success -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
-            route is BerryRoute.ChatList || route is BerryRoute.NaimAi -> onSystemBarsChanged(true, true)
+            route is BerryRoute.ChatList || route is BerryRoute.NaimAi || route is BerryRoute.Novels -> onSystemBarsChanged(true, true)
             route is BerryRoute.UserProfile -> onSystemBarsChanged(true, prefs.darkMode)
             else -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
         }
@@ -657,8 +658,8 @@ private fun BerrySignedInApp(
                         }
                         LaunchedEffect(mergedProfileCache) {
                             socialVm.setCallerNameResolver { uid ->
-                                mergedProfileCache[uid]?.fullName?.ifBlank { "Berry Chat user" }
-                                    ?: "Berry Chat user"
+                                mergedProfileCache[uid]?.fullName?.ifBlank { "My Chat user" }
+                                    ?: "My Chat user"
                             }
                         }
 
@@ -693,6 +694,7 @@ private fun BerrySignedInApp(
                                         onOpenChat = ::openChat,
                                         onOpenGroup = ::openGroup,
                                         onOpenNaimAi = { route = BerryRoute.NaimAi },
+                                        onOpenNovels = { route = BerryRoute.Novels },
                                         onOpenCallHistory = { showCallHistory = true },
                                         onSaveNote = socialVm::saveMyNote,
                                         onDeleteNote = socialVm::deleteMyNote,
@@ -827,6 +829,7 @@ private fun BerrySignedInApp(
                                             onOpenChat = ::openChat,
                                             onOpenGroup = ::openGroup,
                                             onOpenNaimAi = { route = BerryRoute.NaimAi },
+                                            onOpenNovels = { route = BerryRoute.Novels },
                                             onOpenCallHistory = { showCallHistory = true },
                                             onSaveNote = socialVm::saveMyNote,
                                             onDeleteNote = socialVm::deleteMyNote,
@@ -981,6 +984,13 @@ private fun BerrySignedInApp(
                                             onRetry = aiVm::retryLast,
                                             onClearChat = aiVm::clearChat,
                                             onDismissError = aiVm::dismissError,
+                                            onToast = vm::emitMessage,
+                                        )
+
+                                        BerryRoute.Novels -> NovelsScreen(
+                                            myUid = user.uid,
+                                            myName = myProfile.fullName,
+                                            onBack = { route = BerryRoute.ChatList },
                                             onToast = vm::emitMessage,
                                         )
 

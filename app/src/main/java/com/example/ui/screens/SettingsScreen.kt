@@ -395,7 +395,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(22.dp))
 
             Text(
-                text = "Berry Chat v${BuildConfig.VERSION_NAME} 💙",
+                text = "My Chat v${BuildConfig.VERSION_NAME} 💙",
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -625,7 +625,7 @@ fun SettingsScreen(
                 Text("Account Security", style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "• Berry Chat signs you in through your verified Gmail / Google Account. No passwords are stored in the app.\n\n" +
+                    text = "• My Chat signs you in through your verified Gmail / Google Account. No passwords are stored in the app.\n\n" +
                         "• To update your password or 2-Step Verification, manage your Google Account security settings.\n\n" +
                         "• Your email, phone number, and blocked list are private and readable only by your account.\n\n" +
                         "• Every 1-to-1 conversation is strictly restricted to its two participants.",
@@ -648,7 +648,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text("Delete account?") },
-            text = { Text("This deletes your Berry Chat profile, private settings, and releases @${myProfile.username}. You will be signed out immediately.") },
+            text = { Text("This deletes your My Chat profile, private settings, and releases @${myProfile.username}. You will be signed out immediately.") },
             confirmButton = {
                 TextButton(
                     onClick = {

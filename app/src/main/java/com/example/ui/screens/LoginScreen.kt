@@ -430,7 +430,7 @@ fun LoginScreen(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Download Berry Chat APK",
+                    text = "Download My Chat APK",
                     style = MaterialTheme.typography.titleLarge,
                     color = InkNavy,
                     textAlign = TextAlign.Center,

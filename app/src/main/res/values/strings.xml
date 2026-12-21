@@ -1,10 +1,10 @@
 <resources>
-    <string name="app_name">Berry Chat</string>
+    <string name="app_name">My Chat</string>
     <string name="berry_tagline">Chat • Connect • Be Together</string>
     <string name="offline_banner">No internet connection. Waiting to reconnect…</string>
     <string name="continue_with_google">Continue with Gmail</string>
     <string name="create_account">Sign Up</string>
-    <string name="cd_app_logo">Berry Chat logo</string>
+    <string name="cd_app_logo">My Chat logo</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_avatar">User profile picture</string>
     <string name="cd_search">Search people and chats</string>

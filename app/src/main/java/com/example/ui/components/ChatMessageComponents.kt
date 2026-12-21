@@ -116,8 +116,9 @@ fun MessageBubbleRow(
     val berry = BerryTheme.colors
     val hasReactions = message.reactions.isNotEmpty() && !message.deleted
 
-    val receipt = remember(message.deliveredTo, message.seenBy, partnerUid) {
+    val receipt = remember(message.isPending, message.deliveredTo, message.seenBy, partnerUid) {
         when {
+            message.isPending -> DeliveryReceipt.PENDING
             message.seenBy.contains(partnerUid) -> DeliveryReceipt.SEEN
             message.deliveredTo.contains(partnerUid) -> DeliveryReceipt.DELIVERED
             else -> DeliveryReceipt.SENT

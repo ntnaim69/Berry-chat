@@ -59,7 +59,7 @@ object ChatNotificationHelper {
                 .build()
             val msgChannel = NotificationChannel(
                 CHANNEL_MESSAGES,
-                "Berry Chat Messages",
+                "My Chat Messages",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = "Alerts for new incoming private and group messages."
@@ -75,7 +75,7 @@ object ChatNotificationHelper {
                 .build()
             val callChannel = NotificationChannel(
                 CHANNEL_CALLS,
-                "Berry Chat Incoming Calls",
+                "My Chat Incoming Calls",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = "Ringtones and alerts for incoming voice and video calls."
@@ -91,7 +91,7 @@ object ChatNotificationHelper {
                 "Screen Sharing",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Shows while you are sharing your screen during a Berry Chat call."
+                description = "Shows while you are sharing your screen during a My Chat call."
                 setSound(null, null)
             }
             nm.createNotificationChannel(shareChannel)
@@ -179,7 +179,7 @@ object ChatNotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_stat_berry)
-            .setContentTitle(callerName.ifBlank { "Berry Chat" })
+            .setContentTitle(callerName.ifBlank { "My Chat" })
             .setContentText(if (isVideo) "Incoming video call…" else "Incoming voice call…")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)

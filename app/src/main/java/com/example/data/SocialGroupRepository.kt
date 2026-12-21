@@ -20,6 +20,7 @@ import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -337,7 +338,8 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
         return try {
             val ref = db.collection(COL_CONVERSATIONS).document(convId)
             val snap = try {
-                ref.get(Source.SERVER).await()
+                val cached = ref.get(Source.CACHE).await()
+                if (cached.exists()) cached else ref.get().await()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -409,7 +411,8 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
 
         return try {
             val convSnap = try {
-                convRef.get(Source.SERVER).await()
+                val cached = convRef.get(Source.CACHE).await()
+                if (cached.exists()) cached else convRef.get().await()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -440,10 +443,6 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
                 if (blockedRaw?.get(partnerUid) == true) {
                     return Result.failure(Exception("You can't send messages to this conversation."))
                 }
-                val unreadRaw = convSnap.get("unreadBy") as? Map<*, *>
-                val nextPartnerUnread = ((unreadRaw?.get(partnerUid) as? Number)?.toLong() ?: 0L) + 1L
-                val typingRaw = convSnap.get("typingBy") as? Map<*, *>
-                val partnerTyping = typingRaw?.get(partnerUid) == true
                 batch.update(
                     convRef,
                     mapOf(
@@ -451,8 +450,9 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
                         "lastMessageType" to MessageType.VIDEO,
                         "lastSenderUid" to myUid,
                         "lastMessageAt" to now,
-                        "unreadBy" to mapOf(myUid to 0L, partnerUid to nextPartnerUnread),
-                        "typingBy" to mapOf(myUid to false, partnerUid to partnerTyping),
+                        "unreadBy.$myUid" to 0L,
+                        "unreadBy.$partnerUid" to FieldValue.increment(1L),
+                        "typingBy.$myUid" to false,
                         "updatedAt" to now,
                     ),
                 )
@@ -626,7 +626,7 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
             .document(groupId)
             .collection(SUB_MESSAGES)
             .whereArrayContains("memberUids", myUid)
-            .addSnapshotListener { snap, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (error != null) {
                     handleFirestoreError(error, OperationType.LIST, path)
                     close(error)
@@ -635,7 +635,8 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
                 val list = snap?.documents
                     ?.map { it.toChatMessage() }
                     ?.sortedWith(
-                        compareBy<ChatMessage> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                        compareBy<ChatMessage> { if (it.isPending) 1 else 0 }
+                            .thenBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                             .thenBy { it.id },
                     )
                     .orEmpty()
@@ -861,22 +862,20 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
 
         return try {
             val now = FieldValue.serverTimestamp()
-            val nextUnread = group.memberUids.associateWith { uid ->
-                if (uid == myUid) 0L else group.unreadCountFor(uid) + 1L
+            val groupUpdates = mutableMapOf<String, Any>(
+                "lastMessageText" to preview,
+                "lastMessageType" to messageType,
+                "lastSenderUid" to myUid,
+                "lastSenderName" to cleanSender,
+                "lastMessageAt" to now,
+                "unreadBy.$myUid" to 0L,
+                "updatedAt" to now,
+            )
+            group.memberUids.filter { it != myUid }.forEach { uid ->
+                groupUpdates["unreadBy.$uid"] = FieldValue.increment(1L)
             }
             val batch = db.batch()
-            batch.update(
-                groupRef,
-                mapOf(
-                    "lastMessageText" to preview,
-                    "lastMessageType" to messageType,
-                    "lastSenderUid" to myUid,
-                    "lastSenderName" to cleanSender,
-                    "lastMessageAt" to now,
-                    "unreadBy" to nextUnread,
-                    "updatedAt" to now,
-                ),
-            )
+            batch.update(groupRef, groupUpdates)
             val msgMap = mapOf<String, Any?>(
                 "conversationId" to group.id,
                 "memberUids" to group.memberUids,
@@ -1184,5 +1183,6 @@ class SocialGroupRepository(private val db: FirebaseFirestore) {
         seenBy = (get("seenBy") as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
         createdAt = getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
         updatedAt = getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE),
+        isPending = metadata.hasPendingWrites(),
     )
 }

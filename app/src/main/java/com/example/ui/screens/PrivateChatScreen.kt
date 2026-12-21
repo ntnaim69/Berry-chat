@@ -290,13 +290,17 @@ fun PrivateChatScreen(
     val blockedEither = isBlockedByMe || blockedByPartner || (conversation?.blockedByUid(myUid) == true)
 
     val unreadForMe = conversation?.unreadCountFor(myUid) ?: 0L
-    LaunchedEffect(messages.lastOrNull()?.id, messages.size, partnerUid, unreadForMe, partnerTyping) {
+    LaunchedEffect(messages.lastOrNull()?.id, messages.size, partnerUid, unreadForMe) {
         if (messages.isNotEmpty()) {
             onMarkRead(messages)
-            val targetIdx = messages.lastIndex + (if (partnerTyping) 1 else 0)
-            listState.animateScrollToItem(targetIdx.coerceAtLeast(0))
         } else if (unreadForMe > 0L) {
             onMarkRead(emptyList())
+        }
+    }
+    LaunchedEffect(messages.lastOrNull()?.id, messages.size, partnerTyping) {
+        if (messages.isNotEmpty()) {
+            val targetIdx = messages.lastIndex + (if (partnerTyping) 1 else 0)
+            listState.animateScrollToItem(targetIdx.coerceAtLeast(0))
         }
     }
 
@@ -854,8 +858,8 @@ fun PrivateChatScreen(
                                         val payload = draft.trim()
                                         draft = ""
                                         showAttachTray = false
-                                        onTypingChanged(false)
                                         if (editing != null) {
+                                            onTypingChanged(false)
                                             val isLatest = messages.lastOrNull()?.id == editing.id
                                             onEditMessage(editing, payload, isLatest)
                                             editTarget = null

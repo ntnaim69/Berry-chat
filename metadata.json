@@ -1,6 +1,6 @@
 {
-  "name": "Berry Chat",
-  "description": "Modern Facebook and Messenger-inspired private real-time Android messaging app powered by Firebase Auth and Firestore.",
+  "name": "My Chat",
+  "description": "Modern private real-time Android messaging app with AI assistant, stories, calls, groups, anime themes, and a built-in novel reader.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

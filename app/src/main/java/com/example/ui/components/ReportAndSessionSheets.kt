@@ -75,7 +75,7 @@ fun ReportUserDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Choose a reason for reporting this account. Berry Chat admins will review it.",
+                    "Choose a reason for reporting this account. My Chat admins will review it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -159,7 +159,9 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
           SHA1=$(LC_ALL=C keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' || true)
+          SHA256=$(LC_ALL=C keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' || true)
           echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           echo "mode=$KEYSTORE_MODE" >> "$GITHUB_OUTPUT"
 
       - name: Accept Android SDK licenses
@@ -169,7 +171,7 @@ jobs:
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Build Berry Chat & Berry Admin APKs
+      - name: Build My Chat & Berry Admin APKs
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug :admin-app:assembleDebug --no-daemon
@@ -178,7 +180,7 @@ jobs:
         run: |
           rm -rf dist-apks
           mkdir -p dist-apks
-          cp app/build/outputs/apk/debug/app-debug.apk dist-apks/BerryChat-v2.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apks/MyChat-v2.2.apk
           cp admin-app/build/outputs/apk/debug/admin-app-debug.apk dist-apks/BerryAdmin-v1.1.apk
           ls -lh dist-apks
 
@@ -189,18 +191,22 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           ADMIN_READY: ${{ steps.firebase.outputs.admin_ready }}
           SIGNING_SHA1: ${{ steps.keystore.outputs.sha1 }}
+          SIGNING_SHA256: ${{ steps.keystore.outputs.sha256 }}
           KEYSTORE_MODE: ${{ steps.keystore.outputs.mode }}
         run: |
           {
-            echo "## Berry Chat Build Complete"
+            echo "## My Chat Build Complete"
             echo "- **Branch:** \`$REF_NAME\`"
             echo "- **Commit:** \`${COMMIT_SHA:0:7}\`"
-            echo "- **Berry Chat APK:** \`BerryChat-v2.1.apk\` (\`com.aistudio.nexuspanel.kxqvzt\`)"
+            echo "- **My Chat APK:** \`MyChat-v2.2.apk\` (\`com.aistudio.nexuspanel.kxqvzt\`)"
             echo "- **Berry Admin APK:** \`BerryAdmin-v1.1.apk\` (\`com.aistudio.nexuspanel.admin.kxqvzt\`)"
             echo "- **Berry Admin Firebase Ready:** \`$ADMIN_READY\`"
             echo "- **Keystore:** \`$KEYSTORE_MODE\`"
             if [ -n "$SIGNING_SHA1" ]; then
               echo "- **Shared Signing SHA-1 (both APKs):** \`$SIGNING_SHA1\`"
+            fi
+            if [ -n "$SIGNING_SHA256" ]; then
+              echo "- **Shared Signing SHA-256 (both APKs):** \`$SIGNING_SHA256\`"
             fi
             if [ "$KEYSTORE_MODE" = "temporary" ]; then
               echo ""
@@ -216,11 +222,11 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Berry Chat APK
+      - name: Upload My Chat APK
         uses: actions/upload-artifact@v4
         with:
-          name: BerryChat-APK
-          path: dist-apks/BerryChat-v2.1.apk
+          name: MyChat-APK
+          path: dist-apks/MyChat-v2.2.apk
           retention-days: 90
           if-no-files-found: error
 

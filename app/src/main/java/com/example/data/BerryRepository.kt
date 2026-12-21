@@ -22,6 +22,7 @@ import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -624,7 +625,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
             .document(conversationId)
             .collection(SUB_MESSAGES)
             .whereArrayContains("memberUids", myUid)
-            .addSnapshotListener { snap, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (error != null) {
                     handleFirestoreError(error, OperationType.LIST, path)
                     close(error)
@@ -633,7 +634,8 @@ class BerryRepository(private val db: FirebaseFirestore) {
                 val list = snap?.documents
                     ?.map { it.toChatMessage() }
                     ?.sortedWith(
-                        compareBy<ChatMessage> { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                        compareBy<ChatMessage> { if (it.isPending) 1 else 0 }
+                            .thenBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                             .thenBy { it.id },
                     )
                     .orEmpty()
@@ -652,6 +654,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
         replyTo: ChatMessage? = null,
         replySenderName: String? = null,
         forwarded: Boolean = false,
+        knownConversation: Conversation? = null,
     ): Result<Unit> {
         if (myUid == partnerUid) return Result.failure(Exception("Cannot message yourself."))
         val convId = buildConversationId(myUid, partnerUid)
@@ -669,17 +672,25 @@ class BerryRepository(private val db: FirebaseFirestore) {
         }.take(400)
 
         return try {
-            val convSnap = try {
-                convRef.get(Source.SERVER).await()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                convRef.get().await()
+            val resolvedConv: Conversation? = knownConversation ?: run {
+                val cached = try {
+                    convRef.get(Source.CACHE).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (cached != null && cached.exists()) {
+                    cached.toConversation()
+                } else {
+                    val fetched = convRef.get().await()
+                    if (fetched.exists()) fetched.toConversation() else null
+                }
             }
             val now = FieldValue.serverTimestamp()
             val batch = db.batch()
 
-            if (!convSnap.exists()) {
+            if (resolvedConv == null) {
                 val convMap = mapOf<String, Any>(
                     "memberUids" to members,
                     "lastMessageText" to preview,
@@ -693,15 +704,12 @@ class BerryRepository(private val db: FirebaseFirestore) {
                 )
                 batch.set(convRef, convMap)
             } else {
-                val existingConv = convSnap.toConversation()
-                if (existingConv.blockedByUid(myUid)) {
+                if (resolvedConv.blockedByUid(myUid)) {
                     return Result.failure(Exception("Unblock this user to send a message."))
                 }
-                if (existingConv.blockedByUid(partnerUid)) {
+                if (resolvedConv.blockedByUid(partnerUid)) {
                     return Result.failure(Exception("You can't send messages to this conversation."))
                 }
-                val nextPartnerUnread = existingConv.unreadCountFor(partnerUid) + 1L
-                val partnerTyping = existingConv.typingBy[partnerUid] == true
                 batch.update(
                     convRef,
                     mapOf(
@@ -709,8 +717,9 @@ class BerryRepository(private val db: FirebaseFirestore) {
                         "lastMessageType" to messageType,
                         "lastSenderUid" to myUid,
                         "lastMessageAt" to now,
-                        "unreadBy" to mapOf(myUid to 0L, partnerUid to nextPartnerUnread),
-                        "typingBy" to mapOf(myUid to false, partnerUid to partnerTyping),
+                        "unreadBy.$myUid" to 0L,
+                        "unreadBy.$partnerUid" to FieldValue.increment(1L),
+                        "typingBy.$myUid" to false,
                         "updatedAt" to now,
                     ),
                 )
@@ -880,7 +889,8 @@ class BerryRepository(private val db: FirebaseFirestore) {
         hasUnread: Boolean,
     ) {
         val toUpdate = messages.filter { msg ->
-            msg.conversationId == conversationId &&
+            !msg.isPending &&
+                msg.conversationId == conversationId &&
                 msg.senderUid != myUid && (
                 !msg.deliveredTo.contains(myUid) ||
                     (sendReadReceipts && !msg.seenBy.contains(myUid))
@@ -1158,6 +1168,7 @@ class BerryRepository(private val db: FirebaseFirestore) {
             seenBy = seen,
             createdAt = getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE),
             updatedAt = getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE),
+            isPending = metadata.hasPendingWrites(),
         )
     }
 }

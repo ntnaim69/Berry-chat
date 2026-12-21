@@ -53,7 +53,7 @@ class ScreenShareService : Service() {
         )
         val notification = NotificationCompat.Builder(this, ChatNotificationHelper.CHANNEL_SCREEN_SHARE)
             .setSmallIcon(R.drawable.ic_stat_berry)
-            .setContentTitle("Berry Chat screen sharing")
+            .setContentTitle("My Chat screen sharing")
             .setContentText("Your screen is visible to the caller.")
             .setOngoing(true)
             .setSilent(true)

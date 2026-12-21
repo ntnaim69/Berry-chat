@@ -122,6 +122,7 @@ data class ChatMessage(
     val seenBy: List<String> = emptyList(),
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
+    val isPending: Boolean = false,
 )
 
 object MessageType {
@@ -209,6 +210,7 @@ sealed interface BerryRoute {
     data object NaimAi : BerryRoute
     data class UserProfile(val userUid: String, val startInEdit: Boolean = false) : BerryRoute
     data object Settings : BerryRoute
+    data object Novels : BerryRoute
 }
 
 sealed interface AuthRoute {
