@@ -25,12 +25,53 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class BerryRepository(private val db: FirebaseFirestore) {
+
+    private val reconnectMutex = Mutex()
+
+    suspend fun forceReconnect(): Result<Unit> = reconnectMutex.withLock {
+        try {
+            withTimeoutOrNull(4_000L) {
+                db.disableNetwork().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            withContext(NonCancellable) {
+                runCatching {
+                    withTimeoutOrNull(5_000L) {
+                        db.enableNetwork().await()
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun waitForPendingWrites(timeoutMs: Long = 10_000L): Boolean {
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                db.waitForPendingWrites().await()
+                true
+            } ?: false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     companion object {
         fun create(context: Context): BerryRepository {
@@ -766,6 +807,24 @@ class BerryRepository(private val db: FirebaseFirestore) {
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND && knownConversation != null) {
+                return sendMessage(
+                    myUid = myUid,
+                    partnerUid = partnerUid,
+                    messageType = messageType,
+                    text = text,
+                    media = media,
+                    voiceDurationSec = voiceDurationSec,
+                    replyTo = replyTo,
+                    replySenderName = replySenderName,
+                    forwarded = forwarded,
+                    knownConversation = null,
+                )
+            }
+            Result.failure(
+                Exception(handleFirestoreError(e, OperationType.CREATE, "$COL_CONVERSATIONS/$convId/$SUB_MESSAGES"), e),
+            )
         } catch (e: Exception) {
             Result.failure(
                 Exception(handleFirestoreError(e, OperationType.CREATE, "$COL_CONVERSATIONS/$convId/$SUB_MESSAGES"), e),

@@ -53,7 +53,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,6 +116,7 @@ fun MessageBubbleRow(
     outgoingEnd: Color? = null,
     isLoadingVideo: Boolean = false,
     onVideoClick: (() -> Unit)? = null,
+    onPendingClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val berry = BerryTheme.colors
@@ -122,6 +128,16 @@ fun MessageBubbleRow(
             message.seenBy.contains(partnerUid) -> DeliveryReceipt.SEEN
             message.deliveredTo.contains(partnerUid) -> DeliveryReceipt.DELIVERED
             else -> DeliveryReceipt.SENT
+        }
+    }
+
+    var showPendingRetry by remember(message.id, message.isPending) { mutableStateOf(false) }
+    LaunchedEffect(message.id, message.isPending) {
+        if (isMine && message.isPending) {
+            delay(10_000L)
+            showPendingRetry = true
+        } else {
+            showPendingRetry = false
         }
     }
 
@@ -220,7 +236,14 @@ fun MessageBubbleRow(
                                 Modifier.background(berry.bubbleIncoming)
                             },
                         )
-                        .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                        .combinedClickable(
+                            onClick = {
+                                if (isMine && message.isPending) {
+                                    onPendingClick?.invoke()
+                                }
+                            },
+                            onLongClick = onLongPress,
+                        )
 
                     Column(
                         modifier = bubbleModifier.padding(
@@ -558,6 +581,18 @@ fun MessageBubbleRow(
                             }
                         }
                     }
+                }
+                if (isMine && message.isPending && showPendingRetry && onPendingClick != null) {
+                    Text(
+                        text = "Waiting for connection • Tap to retry",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = berry.warning,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onPendingClick)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("retry_pending_${message.id}"),
+                    )
                 }
             }
         }

@@ -149,6 +149,7 @@ fun PrivateChatScreen(
     onForwardMessage: (targetUid: String, message: ChatMessage, onDone: () -> Unit) -> Unit,
     onTypingChanged: (Boolean) -> Unit,
     onMarkRead: (List<ChatMessage>) -> Unit,
+    onRetryPending: () -> Unit = {},
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -550,6 +551,7 @@ fun PrivateChatScreen(
                                         saveFileLauncher.launch(name)
                                     },
                                     onReactionClick = { emoji -> onToggleReaction(msg, emoji) },
+                                    onPendingClick = onRetryPending,
                                 )
                             }
                             if (partnerTyping) {

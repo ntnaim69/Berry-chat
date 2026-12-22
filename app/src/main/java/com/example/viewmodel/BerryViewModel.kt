@@ -109,6 +109,7 @@ class BerryViewModel(
     private val _retryTick = MutableStateFlow(0)
     private var fcmSyncedForSession = false
     private var sessionRegistered = false
+    private var lastReconnectAtMs = 0L
 
     private val _currentSessionId = MutableStateFlow("")
     val currentSessionId: StateFlow<String> = _currentSessionId.asStateFlow()
@@ -319,6 +320,29 @@ class BerryViewModel(
     fun retry() {
         _retryTick.update { it + 1 }
         refreshDiscoverable()
+    }
+
+    fun reconnectNetwork(showToast: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val cooldownMs = if (showToast) 2_000L else 10_000L
+        if (now - lastReconnectAtMs < cooldownMs) return
+        lastReconnectAtMs = now
+        viewModelScope.launch {
+            if (showToast) emitMessage("Reconnecting to send pending messages…")
+            repository.forceReconnect()
+            val flushed = repository.waitForPendingWrites(timeoutMs = 10_000L)
+            if (showToast) {
+                if (flushed) {
+                    emitMessage("Connected — pending messages synced.")
+                } else {
+                    emitMessage("Still waiting for server. Check your internet or try reopening the app.")
+                }
+            }
+        }
+    }
+
+    fun hasPendingActiveMessages(): Boolean {
+        return (activeMessages.value as? LoadState.Success)?.data?.any { it.isPending } == true
     }
 
     fun refreshDiscoverable() {
@@ -607,15 +631,25 @@ class BerryViewModel(
         val replySender = replyTo?.let { resolveSenderName(it.senderUid) }
         val knownConv = activeConversation.value?.takeIf { it.partnerUid(myUid) == partnerUid }
         viewModelScope.launch {
-            val res = repository.sendMessage(
-                myUid = myUid,
-                partnerUid = partnerUid,
-                messageType = MessageType.TEXT,
-                text = clean,
-                replyTo = replyTo,
-                replySenderName = replySender,
-                knownConversation = knownConv,
-            )
+            val watchdog = launch {
+                delay(8_000L)
+                reconnectNetwork(showToast = false)
+                delay(8_000L)
+                emitMessage("Still sending — tap the clock icon to retry.")
+            }
+            val res = try {
+                repository.sendMessage(
+                    myUid = myUid,
+                    partnerUid = partnerUid,
+                    messageType = MessageType.TEXT,
+                    text = clean,
+                    replyTo = replyTo,
+                    replySenderName = replySender,
+                    knownConversation = knownConv,
+                )
+            } finally {
+                watchdog.cancel()
+            }
             res.onSuccess { onSent() }
                 .onFailure { emitMessage(it.message ?: "Failed to send message.") }
         }
@@ -636,17 +670,25 @@ class BerryViewModel(
         val knownConv = activeConversation.value?.takeIf { it.partnerUid(myUid) == partnerUid }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.sendMessage(
-                myUid = myUid,
-                partnerUid = partnerUid,
-                messageType = messageType,
-                text = caption,
-                media = media,
-                voiceDurationSec = voiceDurationSec,
-                replyTo = replyTo,
-                replySenderName = replySender,
-                knownConversation = knownConv,
-            )
+            val watchdog = launch {
+                delay(10_000L)
+                reconnectNetwork(showToast = false)
+            }
+            val res = try {
+                repository.sendMessage(
+                    myUid = myUid,
+                    partnerUid = partnerUid,
+                    messageType = messageType,
+                    text = caption,
+                    media = media,
+                    voiceDurationSec = voiceDurationSec,
+                    replyTo = replyTo,
+                    replySenderName = replySender,
+                    knownConversation = knownConv,
+                )
+            } finally {
+                watchdog.cancel()
+            }
             _isBusy.value = false
             res.onSuccess { onDone() }
                 .onFailure { emitMessage(it.message ?: "Failed to send attachment.") }

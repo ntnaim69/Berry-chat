@@ -474,6 +474,7 @@ private fun BerrySignedInApp(
     var wasOnline by remember { mutableStateOf(isOnline) }
     LaunchedEffect(isOnline) {
         if (!wasOnline && isOnline) {
+            vm.reconnectNetwork(showToast = false)
             vm.retry()
             socialVm.retry()
         }
@@ -487,6 +488,9 @@ private fun BerrySignedInApp(
                     vm.setPresence(true)
                     vm.setAppForeground(true)
                     socialVm.setAppForeground(true)
+                    if (vm.hasPendingActiveMessages()) {
+                        vm.reconnectNetwork(showToast = false)
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     vm.setPresence(false)
@@ -777,6 +781,7 @@ private fun BerrySignedInApp(
                                             onForwardMessage = vm::forwardMessage,
                                             onTypingChanged = { hasText -> vm.onComposerTextChanged(selectedUid, hasText) },
                                             onMarkRead = { msgs -> vm.markActiveChatRead(selectedUid, msgs) },
+                                            onRetryPending = { vm.reconnectNetwork(showToast = true) },
                                             onToast = vm::emitMessage,
                                             modifier = Modifier.weight(1f).fillMaxHeight(),
                                         )
@@ -909,6 +914,7 @@ private fun BerrySignedInApp(
                                                 onForwardMessage = vm::forwardMessage,
                                                 onTypingChanged = { hasText -> vm.onComposerTextChanged(screen.partnerUid, hasText) },
                                                 onMarkRead = { msgs -> vm.markActiveChatRead(screen.partnerUid, msgs) },
+                                                onRetryPending = { vm.reconnectNetwork(showToast = true) },
                                                 onToast = vm::emitMessage,
                                             )
                                         }

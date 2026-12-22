@@ -1064,18 +1064,117 @@ test("Atomic dot-notation unreadBy increment and typingBy updates succeed for co
       updatedAt: ts,
     })
   );
+    await assertSucceeds(
+      aliceDb.collection("groups").doc("g_inc").update({
+        lastMessageText: "Yo!",
+        lastMessageType: "TEXT",
+        lastSenderUid: ALICE,
+        lastSenderName: "Alice",
+        lastMessageAt: past(500),
+        [`unreadBy.${ALICE}`]: 0,
+        [`unreadBy.${BOB}`]: firebaseCompat.firestore.FieldValue.increment(1),
+        updatedAt: past(500),
+      })
+    );
+});
+
+test("Unsending the latest message then sending a new batched message succeeds cleanly", async () => {
+  const aliceDb = dbFor(ALICE);
+  const bobDb = dbFor(BOB);
+  const ts = past(6000);
+  const firebaseCompat = require(
+    require.resolve("firebase/compat/app", { paths: [require.resolve("@firebase/rules-unit-testing")] })
+  ).default;
+
+  const convRef = aliceDb.collection("conversations").doc(CONV_ID);
+  const msg1Ref = convRef.collection("messages").doc("msg_unsent_1");
+  const msg2Ref = convRef.collection("messages").doc("msg_after_hi");
+
   await assertSucceeds(
-    aliceDb.collection("groups").doc("g_inc").update({
-      lastMessageText: "Yo!",
+    convRef.set({
+      memberUids: [ALICE, BOB],
+      lastMessageText: "old",
       lastMessageType: "TEXT",
       lastSenderUid: ALICE,
-      lastSenderName: "Alice",
-      lastMessageAt: past(500),
-      [`unreadBy.${ALICE}`]: 0,
-      [`unreadBy.${BOB}`]: firebaseCompat.firestore.FieldValue.increment(1),
-      updatedAt: past(500),
+      lastMessageAt: ts,
+      unreadBy: { [ALICE]: 0, [BOB]: 1 },
+      typingBy: { [ALICE]: false, [BOB]: false },
+      createdAt: ts,
+      updatedAt: ts,
     })
   );
+  await assertSucceeds(
+    msg1Ref.set({
+      conversationId: CONV_ID,
+      memberUids: [ALICE, BOB],
+      senderUid: ALICE,
+      messageType: "TEXT",
+      text: "old",
+      forwarded: false,
+      edited: false,
+      deleted: false,
+      reactions: {},
+      deliveredTo: [ALICE],
+      seenBy: [ALICE],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Step 1: Unsend latest message using exact repository batch payload
+  const unsendBatch = aliceDb.batch();
+  unsendBatch.update(msg1Ref, {
+    text: "",
+    mediaData: firebaseCompat.firestore.FieldValue.delete(),
+    mediaMime: firebaseCompat.firestore.FieldValue.delete(),
+    fileName: firebaseCompat.firestore.FieldValue.delete(),
+    fileSizeBytes: firebaseCompat.firestore.FieldValue.delete(),
+    thumbData: firebaseCompat.firestore.FieldValue.delete(),
+    videoDurationSec: firebaseCompat.firestore.FieldValue.delete(),
+    chunkCount: firebaseCompat.firestore.FieldValue.delete(),
+    deleted: true,
+    updatedAt: past(2000),
+  });
+  unsendBatch.update(convRef, {
+    lastMessageText: "Message unsent",
+    lastMessageType: "DELETED",
+    updatedAt: past(2000),
+  });
+  await assertSucceeds(unsendBatch.commit());
+
+  // Step 2: Immediately send "hi" in a single batch with atomic dot-notation unreadBy & typingBy
+  const sendBatch = aliceDb.batch();
+  sendBatch.update(convRef, {
+    lastMessageText: "hi",
+    lastMessageType: "TEXT",
+    lastSenderUid: ALICE,
+    lastMessageAt: past(1000),
+    [`unreadBy.${ALICE}`]: 0,
+    [`unreadBy.${BOB}`]: firebaseCompat.firestore.FieldValue.increment(1),
+    [`typingBy.${ALICE}`]: false,
+    updatedAt: past(1000),
+  });
+  sendBatch.set(msg2Ref, {
+    conversationId: CONV_ID,
+    memberUids: [ALICE, BOB],
+    senderUid: ALICE,
+    messageType: "TEXT",
+    text: "hi",
+    forwarded: false,
+    edited: false,
+    deleted: false,
+    reactions: {},
+    deliveredTo: [ALICE],
+    seenBy: [ALICE],
+    createdAt: past(1000),
+    updatedAt: past(1000),
+  });
+  await assertSucceeds(sendBatch.commit());
+
+  const convAfter = (await bobDb.collection("conversations").doc(CONV_ID).get()).data();
+  if (convAfter.lastMessageText !== "hi" || convAfter.lastMessageType !== "TEXT" || convAfter.unreadBy[BOB] !== 2) {
+    throw new Error(`Unexpected convAfter: ${JSON.stringify(convAfter)}`);
+  }
 });
 
 
