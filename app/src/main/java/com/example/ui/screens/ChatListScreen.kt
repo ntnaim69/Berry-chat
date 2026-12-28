@@ -209,6 +209,7 @@ fun ChatListScreen(
     var viewingNote by remember { mutableStateOf<Pair<PublicProfile?, UserNote>?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showArchived by remember { mutableStateOf(false) }
+    var showUnreadOnly by remember { mutableStateOf(false) }
     var showStoryComposer by remember { mutableStateOf(false) }
     var viewingStories by remember { mutableStateOf<List<StoryItem>?>(null) }
     var showStoryNoteChooser by remember { mutableStateOf(false) }
@@ -239,14 +240,34 @@ fun ChatListScreen(
             archivedChatIds.contains(id)
         }
     }
-    val unifiedEntries = remember(allEntries, pinnedChatIds, archivedChatIds, showArchived) {
+    val unreadChatCount = remember(allEntries, archivedChatIds, myProfile.uid) {
+        allEntries.count { entry ->
+            when (entry) {
+                is UnifiedChatEntry.Dm -> !archivedChatIds.contains(entry.item.conversation.id) &&
+                    entry.item.conversation.unreadCountFor(myProfile.uid) > 0L
+                is UnifiedChatEntry.Group -> !archivedChatIds.contains(entry.group.id) &&
+                    entry.group.unreadCountFor(myProfile.uid) > 0L
+            }
+        }
+    }
+    val unifiedEntries = remember(allEntries, pinnedChatIds, archivedChatIds, showArchived, showUnreadOnly, myProfile.uid) {
         allEntries
             .filter { entry ->
                 val id = when (entry) {
                     is UnifiedChatEntry.Dm -> entry.item.conversation.id
                     is UnifiedChatEntry.Group -> entry.group.id
                 }
-                if (showArchived) archivedChatIds.contains(id) else !archivedChatIds.contains(id)
+                val inBucket = if (showArchived) archivedChatIds.contains(id) else !archivedChatIds.contains(id)
+                if (!inBucket) return@filter false
+                if (!showArchived && showUnreadOnly) {
+                    val unread = when (entry) {
+                        is UnifiedChatEntry.Dm -> entry.item.conversation.unreadCountFor(myProfile.uid)
+                        is UnifiedChatEntry.Group -> entry.group.unreadCountFor(myProfile.uid)
+                    }
+                    unread > 0L
+                } else {
+                    true
+                }
             }
             .sortedWith(
                 compareByDescending<UnifiedChatEntry> { entry ->
@@ -807,41 +828,65 @@ fun ChatListScreen(
                         }
                     }
 
-                    // Archived chats toggle chip
-                    if (archivedCount > 0 || showArchived) {
-                        item(key = "archived_toggle") {
+                    // Quick filter chips: Unread & Archived
+                    if (unreadChatCount > 0 || showUnreadOnly || archivedCount > 0 || showArchived) {
+                        item(key = "chat_filter_chips") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                FilterChip(
-                                    selected = showArchived,
-                                    onClick = { showArchived = !showArchived },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Archive,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            if (showArchived) "Back to Chats ($archivedCount archived)"
-                                            else "Archived ($archivedCount)",
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = CardNavy,
-                                        labelColor = InkMutedBlue,
-                                        iconColor = BerryNeonCyan,
-                                        selectedContainerColor = BerryBlue.copy(alpha = 0.25f),
-                                        selectedLabelColor = Color.White,
-                                        selectedLeadingIconColor = BerryNeonCyan,
-                                    ),
-                                    modifier = Modifier.testTag("toggle_archived_chats_chip"),
-                                )
+                                if (!showArchived && (unreadChatCount > 0 || showUnreadOnly)) {
+                                    FilterChip(
+                                        selected = showUnreadOnly,
+                                        onClick = { showUnreadOnly = !showUnreadOnly },
+                                        label = {
+                                            Text(
+                                                if (unreadChatCount > 0) "Unread ($unreadChatCount)" else "Unread",
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = CardNavy,
+                                            labelColor = InkMutedBlue,
+                                            selectedContainerColor = BerryBlue.copy(alpha = 0.30f),
+                                            selectedLabelColor = Color.White,
+                                        ),
+                                        modifier = Modifier.testTag("toggle_unread_chats_chip"),
+                                    )
+                                }
+                                if (archivedCount > 0 || showArchived) {
+                                    FilterChip(
+                                        selected = showArchived,
+                                        onClick = {
+                                            showArchived = !showArchived
+                                            if (showArchived) showUnreadOnly = false
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Archive,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                if (showArchived) "Back to Chats ($archivedCount archived)"
+                                                else "Archived ($archivedCount)",
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = CardNavy,
+                                            labelColor = InkMutedBlue,
+                                            iconColor = BerryNeonCyan,
+                                            selectedContainerColor = BerryBlue.copy(alpha = 0.25f),
+                                            selectedLabelColor = Color.White,
+                                            selectedLeadingIconColor = BerryNeonCyan,
+                                        ),
+                                        modifier = Modifier.testTag("toggle_archived_chats_chip"),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1447,7 +1492,7 @@ private fun DarkConversationRow(
 ) {
     val conv = item.conversation
     val partner = item.partner
-    val rawName = partner?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val rawName = partner?.fullName?.ifBlank { "My Chat Member" } ?: "My Chat Member"
     val name = conv.displayNameFor(item.partnerUid, rawName)
     val unread = conv.unreadCountFor(myUid)
     val isUnread = unread > 0L
@@ -1688,7 +1733,7 @@ private fun DarkFriendRequestRow(
     onDecline: () -> Unit,
     onOpenProfile: () -> Unit,
 ) {
-    val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val name = profile?.fullName?.ifBlank { "My Chat Member" } ?: "My Chat Member"
     Row(
         modifier = Modifier
             .fillMaxWidth()

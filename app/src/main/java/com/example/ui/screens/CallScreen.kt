@@ -111,7 +111,7 @@ fun CallScreen(
 
     val isIncomingRinging = !call.isCaller(myUid) && call.status == CallStatus.RINGING && callManager == null
     val isVideo = call.isVideo()
-    val peerName = peerProfile?.fullName?.takeIf { it.isNotBlank() } ?: "Berry Member"
+    val peerName = peerProfile?.fullName?.takeIf { it.isNotBlank() } ?: "My Chat Member"
 
     val statusText = when {
         isIncomingRinging -> if (isVideo) "Incoming video call…" else "Incoming audio call…"

@@ -975,6 +975,7 @@ private fun BerrySignedInApp(
                                                     onSaveCustomization = { t, wp, wpData, clearWp, nicks ->
                                                         socialVm.saveGroupCustomization(grp, t, wp, wpData, clearWp, nicks)
                                                     },
+                                                    onRetryPending = { vm.reconnectNetwork(showToast = true) },
                                                     onToast = vm::emitMessage,
                                                 )
                                             }

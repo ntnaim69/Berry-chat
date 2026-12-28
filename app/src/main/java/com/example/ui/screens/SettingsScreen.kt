@@ -528,7 +528,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Custom Berry message sound & call ringtone are active for incoming alerts.",
+                    text = "Custom My Chat message sound & call ringtone are active for incoming alerts.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp),

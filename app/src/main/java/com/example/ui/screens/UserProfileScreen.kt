@@ -203,7 +203,7 @@ fun UserProfileScreen(
         }
     }
 
-    val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val name = profile?.fullName?.ifBlank { "My Chat Member" } ?: "My Chat Member"
     val handle = profile?.username.orEmpty()
     val statusText = if (profile != null) {
         formatLastSeen(profile.online, profile.showOnlineStatus, profile.lastSeen, profile.showLastSeen)

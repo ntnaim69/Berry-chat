@@ -8,6 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +52,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
@@ -59,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +78,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -80,6 +92,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -298,15 +311,23 @@ fun PrivateChatScreen(
             onMarkRead(emptyList())
         }
     }
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible < total - 2
+        }
+    }
+
     LaunchedEffect(messages.lastOrNull()?.id, messages.size, partnerTyping) {
-        if (messages.isNotEmpty()) {
+        if (messages.isNotEmpty() && !showScrollToBottom) {
             val targetIdx = messages.lastIndex + (if (partnerTyping) 1 else 0)
             listState.animateScrollToItem(targetIdx.coerceAtLeast(0))
         }
     }
 
     val chatTheme = remember(conversation?.themeId) { chatThemeById(conversation?.themeId) }
-    val rawPartnerName = partner?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val rawPartnerName = partner?.fullName?.ifBlank { "My Chat Member" } ?: "My Chat Member"
     val partnerName = conversation?.displayNameFor(partnerUid, rawPartnerName) ?: rawPartnerName
     val subtitle = when {
         partnerTyping -> "typing…"
@@ -575,6 +596,40 @@ fun PrivateChatScreen(
                 }
             }
 
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottom && messages.isNotEmpty(),
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = if (isEncoding || isUploadingVideo) 56.dp else 14.dp),
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            val target = (messages.lastIndex + (if (partnerTyping) 1 else 0)).coerceAtLeast(0)
+                            listState.animateScrollToItem(target)
+                        }
+                    },
+                    shape = CircleShape,
+                    color = colors.surface.copy(alpha = 0.94f),
+                    shadowElevation = 6.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_scroll_to_bottom"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Jump to latest message",
+                            tint = chatTheme.accentColor,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+            }
+
             if (isEncoding || isUploadingVideo) {
                 Surface(
                     color = colors.surface.copy(alpha = 0.92f),
@@ -706,9 +761,20 @@ fun PrivateChatScreen(
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_cancel), tint = colors.error)
                             }
+                            val pulseTransition = rememberInfiniteTransition(label = "recPulse")
+                            val pulseAlpha by pulseTransition.animateFloat(
+                                initialValue = 1f,
+                                targetValue = 0.25f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 600),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "recDotAlpha",
+                            )
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
+                                    .alpha(pulseAlpha)
                                     .clip(CircleShape)
                                     .background(colors.error),
                             )
@@ -891,6 +957,19 @@ fun PrivateChatScreen(
                                     )
                                 }
                             }
+                        }
+                        if (draft.length > 1700) {
+                            Text(
+                                text = "${draft.length} / 2000",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (draft.length >= 1950) colors.error else colors.onSurfaceVariant,
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .padding(end = 18.dp, bottom = 4.dp),
+                            )
                         }
 
                         AnimatedVisibility(visible = showAttachTray && !isRecording && editTarget == null) {

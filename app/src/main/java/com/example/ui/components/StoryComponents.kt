@@ -451,7 +451,7 @@ fun StoryViewerDialog(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isMine) "Your story" else ownerProfile?.fullName ?: "Berry User",
+                            text = if (isMine) "Your story" else ownerProfile?.fullName ?: "My Chat User",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleSmall,

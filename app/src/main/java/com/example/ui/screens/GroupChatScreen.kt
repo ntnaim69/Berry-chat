@@ -8,6 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +50,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Palette
@@ -56,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +75,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -139,6 +151,7 @@ fun GroupChatScreen(
     onToggleAdmin: (String, Boolean) -> Unit = { _, _ -> },
     onLeaveGroup: () -> Unit,
     onSaveCustomization: (String, String, String?, Boolean, Map<String, String>) -> Unit,
+    onRetryPending: () -> Unit = {},
     onToast: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -199,12 +212,20 @@ fun GroupChatScreen(
 
     val messages = (messagesState as? LoadState.Success)?.data.orEmpty()
 
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible < total - 2
+        }
+    }
+
     val unreadForMe = group.unreadCountFor(myUid)
     LaunchedEffect(group.id, messages.lastOrNull()?.id, messages.size, unreadForMe) {
         if (unreadForMe > 0L) {
             onMarkRead()
         }
-        if (messages.isNotEmpty()) {
+        if (messages.isNotEmpty() && !showScrollToBottom) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
@@ -502,9 +523,43 @@ fun GroupChatScreen(
                                     outgoingEnd = theme.endColor,
                                     isLoadingVideo = loadingVideoId == msg.id,
                                     onVideoClick = { onPlayVideo(msg) },
+                                    onPendingClick = onRetryPending,
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottom && messages.isNotEmpty(),
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = if (isEncoding || isUploadingVideo) 56.dp else 14.dp),
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            listState.animateScrollToItem(messages.lastIndex.coerceAtLeast(0))
+                        }
+                    },
+                    shape = CircleShape,
+                    color = colors.surface.copy(alpha = 0.94f),
+                    shadowElevation = 6.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("group_scroll_to_bottom"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Jump to latest message",
+                            tint = theme.accentColor,
+                            modifier = Modifier.size(26.dp),
+                        )
                     }
                 }
             }
@@ -589,9 +644,20 @@ fun GroupChatScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val pulseTransition = rememberInfiniteTransition(label = "groupRecPulse")
+                        val pulseAlpha by pulseTransition.animateFloat(
+                            initialValue = 1f,
+                            targetValue = 0.25f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 600),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "groupRecDotAlpha",
+                        )
                         Box(
                             modifier = Modifier
                                 .size(10.dp)
+                                .alpha(pulseAlpha)
                                 .clip(CircleShape)
                                 .background(colors.error),
                         )
@@ -726,6 +792,19 @@ fun GroupChatScreen(
                                 )
                             }
                         }
+                    }
+                    if (draft.length > 1700) {
+                        Text(
+                            text = "${draft.length} / 2000",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (draft.length >= 1950) colors.error else colors.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(end = 18.dp, bottom = 4.dp),
+                        )
                     }
                 }
 

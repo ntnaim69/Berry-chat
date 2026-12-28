@@ -86,7 +86,7 @@ fun UserActionMenuSheet(
     var showReportDialog by remember { mutableStateOf(false) }
 
     val profile = target.profile
-    val name = profile?.fullName?.ifBlank { "Berry Member" } ?: "Berry Member"
+    val name = profile?.fullName?.ifBlank { "My Chat Member" } ?: "My Chat Member"
     val handle = profile?.username.orEmpty()
     val isOnlineNow = profile?.online == true && profile.showOnlineStatus
     val statusText = when {

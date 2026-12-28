@@ -282,7 +282,7 @@ fun CallHistorySheet(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = peer?.fullName ?: "Berry User",
+                                    text = peer?.fullName ?: "My Chat User",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
