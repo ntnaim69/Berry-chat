@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
@@ -53,7 +52,6 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -131,8 +129,6 @@ fun UserProfileScreen(
     onOpenSettings: () -> Unit,
     onMessageUser: () -> Unit,
     onFriendAction: () -> Unit = {},
-    onAudioCall: () -> Unit = {},
-    onVideoCall: () -> Unit = {},
     onToggleBlock: (Boolean) -> Unit,
     onOpenUserMenu: () -> Unit,
     onCheckUsername: suspend (String) -> Boolean,
@@ -521,35 +517,13 @@ fun UserProfileScreen(
                         enabled = !isBlocked,
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
-                            .weight(1.3f)
+                            .fillMaxWidth()
                             .height(48.dp)
                             .testTag("profile_friend_action_button"),
                     ) {
                         Icon(friendIcon, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(friendLabel, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onAudioCall,
-                        enabled = !isBlocked,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .height(48.dp)
-                            .testTag("profile_audio_call_button"),
-                    ) {
-                        Icon(Icons.Rounded.Call, contentDescription = stringResource(R.string.cd_audio_call), modifier = Modifier.size(18.dp))
-                    }
-                    OutlinedButton(
-                        onClick = onVideoCall,
-                        enabled = !isBlocked,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .height(48.dp)
-                            .testTag("profile_video_call_button"),
-                    ) {
-                        Icon(Icons.Rounded.Videocam, contentDescription = stringResource(R.string.cd_video_call), modifier = Modifier.size(18.dp))
                     }
                 }
             }

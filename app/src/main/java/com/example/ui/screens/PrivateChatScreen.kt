@@ -47,7 +47,6 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Image
@@ -142,8 +141,6 @@ fun PrivateChatScreen(
     onBack: () -> Unit,
     onOpenPartnerProfile: () -> Unit,
     onOpenUserMenu: () -> Unit,
-    onAudioCall: () -> Unit = {},
-    onVideoCall: () -> Unit = {},
     onUnblockPartner: () -> Unit,
     onSendText: (text: String, replyTo: ChatMessage?) -> Unit,
     onSendMedia: (type: String, media: EncodedMedia, caption: String, voiceSec: Int?, replyTo: ChatMessage?) -> Unit,
@@ -421,28 +418,6 @@ fun PrivateChatScreen(
                     }
                 }
                 if (!blockedEither) {
-                    IconButton(
-                        onClick = onAudioCall,
-                        modifier = Modifier.testTag("chat_audio_call_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = stringResource(R.string.cd_audio_call),
-                            tint = chatTheme.accentColor,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = onVideoCall,
-                        modifier = Modifier.testTag("chat_video_call_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Videocam,
-                            contentDescription = stringResource(R.string.cd_video_call),
-                            tint = chatTheme.accentColor,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
                     IconButton(
                         onClick = { showCustomizeSheet = true },
                         modifier = Modifier.testTag("chat_customize_button"),

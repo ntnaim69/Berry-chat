@@ -1,10 +1,6 @@
 package com.example.ui
 
 import android.Manifest
-import android.app.Activity
-import android.content.Context
-import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,14 +44,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.BerryRepository
-import com.example.data.CallSignalingRepository
 import com.example.data.ChatNotificationHelper
 import com.example.data.GoogleAuthHelper
 import com.example.data.GoogleSignInOutcome
@@ -66,8 +60,6 @@ import com.example.data.SocialGroupRepository
 import com.example.model.AppConfig
 import com.example.model.AuthRoute
 import com.example.model.BerryRoute
-import com.example.model.CallSession
-import com.example.model.CallType
 import com.example.model.FriendRelation
 import com.example.model.LoadState
 import com.example.model.LocalPrefs
@@ -77,10 +69,8 @@ import com.example.model.UserActionTarget
 import com.example.model.buildConversationId
 import com.example.model.suggestUsername
 import com.example.ui.components.BerryLogoBadge
-import com.example.ui.components.CallHistorySheet
 import com.example.ui.components.FullScreenVideoDialog
 import com.example.ui.screens.BannedAccountScreen
-import com.example.ui.screens.CallScreen
 import com.example.ui.screens.ChatListScreen
 import com.example.ui.screens.GroupChatScreen
 import com.example.ui.screens.LoginScreen
@@ -103,26 +93,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private sealed interface PendingCallAction {
-    val isVideo: Boolean
-    data class Start(val partnerUid: String, val callType: String) : PendingCallAction {
-        override val isVideo: Boolean get() = callType == CallType.VIDEO
-    }
-    data class Accept(val session: CallSession) : PendingCallAction {
-        override val isVideo: Boolean get() = session.isVideo()
-    }
-}
-
 @Composable
 fun BerryApp(
     localPrefs: LocalPrefsRepository,
     prefs: LocalPrefs,
     pendingPartnerUid: String? = null,
     pendingGroupId: String? = null,
-    pendingCallId: String? = null,
-    pendingCallAction: String? = null,
     onConsumeNotificationTarget: () -> Unit = {},
-    onConsumeCallNotificationAction: () -> Unit = {},
     onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
@@ -254,10 +231,7 @@ fun BerryApp(
                     onConsumeDraft = { pendingDraft = null },
                     pendingPartnerUid = pendingPartnerUid,
                     pendingGroupId = pendingGroupId,
-                    pendingCallId = pendingCallId,
-                    pendingCallAction = pendingCallAction,
                     onConsumeNotificationTarget = onConsumeNotificationTarget,
-                    onConsumeCallNotificationAction = onConsumeCallNotificationAction,
                     onSystemBarsChanged = onSystemBarsChanged,
                 )
             }
@@ -276,10 +250,7 @@ private fun BerrySignedInApp(
     onConsumeDraft: () -> Unit,
     pendingPartnerUid: String?,
     pendingGroupId: String?,
-    pendingCallId: String?,
-    pendingCallAction: String?,
     onConsumeNotificationTarget: () -> Unit,
-    onConsumeCallNotificationAction: () -> Unit,
     onSystemBarsChanged: (darkStatusBar: Boolean, darkNavBar: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -287,7 +258,6 @@ private fun BerrySignedInApp(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val socialRepo = remember { SocialGroupRepository.create(appContext) }
-    val callRepo = remember { CallSignalingRepository.create(appContext) }
     val aiRepo = remember { NaimAiRepository.create(appContext) }
 
     val vm: BerryViewModel = viewModel(
@@ -296,7 +266,7 @@ private fun BerrySignedInApp(
     )
     val socialVm: BerrySocialViewModel = viewModel(
         key = "social_${user.uid}",
-        factory = BerrySocialViewModel.Factory(user.uid, appContext, socialRepo, callRepo),
+        factory = BerrySocialViewModel.Factory(user.uid, appContext, socialRepo),
     )
     val aiVm: NaimAiViewModel = viewModel(
         key = "ai_${user.uid}",
@@ -332,10 +302,6 @@ private fun BerrySignedInApp(
     val isUploadingVideo by socialVm.isUploadingVideo.collectAsStateWithLifecycle()
     val loadingVideoId by socialVm.loadingVideoId.collectAsStateWithLifecycle()
     val playingVideoFile by socialVm.playingVideoFile.collectAsStateWithLifecycle()
-    val activeCall by socialVm.activeCall.collectAsStateWithLifecycle()
-    val callHistory by socialVm.callHistory.collectAsStateWithLifecycle()
-    val callManager by socialVm.callManager.collectAsStateWithLifecycle()
-    val callElapsedSec by socialVm.callElapsedSec.collectAsStateWithLifecycle()
 
     val aiMessages by aiVm.messages.collectAsStateWithLifecycle()
     val aiStreamingText by aiVm.streamingText.collectAsStateWithLifecycle()
@@ -346,66 +312,11 @@ private fun BerrySignedInApp(
     var route by remember { mutableStateOf<BerryRoute>(BerryRoute.ChatList) }
     var profileReturnRoute by remember { mutableStateOf<BerryRoute>(BerryRoute.ChatList) }
     var actionTarget by remember { mutableStateOf<UserActionTarget?>(null) }
-    var pendingCall by remember { mutableStateOf<PendingCallAction?>(null) }
-    var showCallHistory by remember { mutableStateOf(false) }
 
-    val screenShareLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
-            socialVm.startScreenShare(data)
-        } else {
-            vm.emitMessage("Screen sharing cancelled")
-        }
-    }
-
-    val callPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { grants ->
-        val action = pendingCall
-        pendingCall = null
-        if (action == null) return@rememberLauncherForActivityResult
-        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val camOk = !action.isVideo || grants[Manifest.permission.CAMERA] == true ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (micOk && camOk) {
-            when (action) {
-                is PendingCallAction.Start -> socialVm.startCall(action.partnerUid, action.callType)
-                is PendingCallAction.Accept -> socialVm.acceptIncomingCall(action.session)
-            }
-        } else {
-            val needed = if (action.isVideo) "Microphone and camera" else "Microphone"
-            vm.emitMessage("$needed permission is required for this call.")
-        }
-    }
-
-    fun requestCallAction(action: PendingCallAction) {
-        val needed = buildList {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                add(Manifest.permission.RECORD_AUDIO)
-            }
-            if (action.isVideo && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                add(Manifest.permission.CAMERA)
-            }
-        }
-        if (needed.isEmpty()) {
-            when (action) {
-                is PendingCallAction.Start -> socialVm.startCall(action.partnerUid, action.callType)
-                is PendingCallAction.Accept -> socialVm.acceptIncomingCall(action.session)
-            }
-        } else {
-            pendingCall = action
-            callPermLauncher.launch(needed.toTypedArray())
-        }
-    }
-
-    LaunchedEffect(myProfileState, route, prefs.darkMode, activeCall != null) {
+    LaunchedEffect(myProfileState, route, prefs.darkMode) {
         val loadedProfile = (myProfileState as? LoadState.Success)?.data
         val isOnboarding = myProfileState is LoadState.Success && loadedProfile == null
         when {
-            activeCall != null -> onSystemBarsChanged(true, true)
             loadedProfile?.banned == true -> onSystemBarsChanged(true, true)
             isOnboarding -> onSystemBarsChanged(false, false)
             myProfileState !is LoadState.Success -> onSystemBarsChanged(prefs.darkMode, prefs.darkMode)
@@ -429,15 +340,13 @@ private fun BerrySignedInApp(
         }
     }
 
-    // Keep social/group/call/note/story profiles cached for avatars and names
-    LaunchedEffect(friendRequests, notes.keys, stories, activeGroup?.memberUids, activeCall?.id, callHistory) {
+    // Keep social/group/note/story profiles cached for avatars and names
+    LaunchedEffect(friendRequests, notes.keys, stories, activeGroup?.memberUids) {
         val uids = buildSet {
             friendRequests.forEach { add(it.otherUid(user.uid)) }
             addAll(notes.keys)
             stories.forEach { add(it.uid) }
             activeGroup?.memberUids?.let { addAll(it) }
-            activeCall?.let { add(it.peerUid(user.uid)) }
-            callHistory.forEach { add(it.peerUid(user.uid)) }
         }
         uids.filter { it.isNotBlank() && it != user.uid }.forEach { vm.ensureProfileObserved(it) }
     }
@@ -537,14 +446,6 @@ private fun BerrySignedInApp(
             openGroup(targetGroup)
             onConsumeNotificationTarget()
         }
-    }
-
-    LaunchedEffect(myProfileState, pendingCallId, pendingCallAction) {
-        val loaded = (myProfileState as? LoadState.Success)?.data
-        if (loaded == null || loaded.banned) return@LaunchedEffect
-        val callId = pendingCallId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        socialVm.handleCallNotificationAction(callId, pendingCallAction)
-        onConsumeCallNotificationAction()
     }
 
     Scaffold(
@@ -660,12 +561,6 @@ private fun BerrySignedInApp(
                                 putAll(profileCache)
                             }
                         }
-                        LaunchedEffect(mergedProfileCache) {
-                            socialVm.setCallerNameResolver { uid ->
-                                mergedProfileCache[uid]?.fullName?.ifBlank { "My Chat user" }
-                                    ?: "My Chat user"
-                            }
-                        }
 
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val isExpanded = maxWidth >= 840.dp
@@ -699,7 +594,6 @@ private fun BerrySignedInApp(
                                         onOpenGroup = ::openGroup,
                                         onOpenNaimAi = { route = BerryRoute.NaimAi },
                                         onOpenNovels = { route = BerryRoute.Novels },
-                                        onOpenCallHistory = { showCallHistory = true },
                                         onSaveNote = socialVm::saveMyNote,
                                         onDeleteNote = socialVm::deleteMyNote,
                                         onReplyToNote = { authorUid, noteText, reply ->
@@ -758,8 +652,6 @@ private fun BerrySignedInApp(
                                                     hasConversation = convPartnerIds.contains(selectedUid),
                                                 )
                                             },
-                                            onAudioCall = { requestCallAction(PendingCallAction.Start(selectedUid, CallType.AUDIO)) },
-                                            onVideoCall = { requestCallAction(PendingCallAction.Start(selectedUid, CallType.VIDEO)) },
                                             onUnblockPartner = { vm.toggleBlockUser(selectedUid, false) },
                                             onSendText = { text, reply -> vm.sendTextMessage(selectedUid, text, reply) },
                                             onSendMedia = { type, media, cap, sec, reply ->
@@ -835,7 +727,6 @@ private fun BerrySignedInApp(
                                             onOpenGroup = ::openGroup,
                                             onOpenNaimAi = { route = BerryRoute.NaimAi },
                                             onOpenNovels = { route = BerryRoute.Novels },
-                                            onOpenCallHistory = { showCallHistory = true },
                                             onSaveNote = socialVm::saveMyNote,
                                             onDeleteNote = socialVm::deleteMyNote,
                                             onReplyToNote = { authorUid, noteText, reply ->
@@ -891,8 +782,6 @@ private fun BerrySignedInApp(
                                                         hasConversation = convPartnerIds.contains(screen.partnerUid),
                                                     )
                                                 },
-                                                onAudioCall = { requestCallAction(PendingCallAction.Start(screen.partnerUid, CallType.AUDIO)) },
-                                                onVideoCall = { requestCallAction(PendingCallAction.Start(screen.partnerUid, CallType.VIDEO)) },
                                                 onUnblockPartner = { vm.toggleBlockUser(screen.partnerUid, false) },
                                                 onSendText = { text, reply -> vm.sendTextMessage(screen.partnerUid, text, reply) },
                                                 onSendMedia = { type, media, cap, sec, reply ->
@@ -1034,8 +923,6 @@ private fun BerrySignedInApp(
                                                         FriendRelation.FRIENDS -> socialVm.removeFriendOrRequest(screen.userUid, "Removed from friends")
                                                     }
                                                 },
-                                                onAudioCall = { requestCallAction(PendingCallAction.Start(screen.userUid, CallType.AUDIO)) },
-                                                onVideoCall = { requestCallAction(PendingCallAction.Start(screen.userUid, CallType.VIDEO)) },
                                                 onToggleBlock = { block -> vm.toggleBlockUser(screen.userUid, block) },
                                                 onOpenUserMenu = {
                                                     actionTarget = UserActionTarget(
@@ -1109,8 +996,6 @@ private fun BerrySignedInApp(
                                 onReportUser = { reason, details ->
                                     vm.submitReport(target.uid, reason, details)
                                 },
-                                onAudioCall = { requestCallAction(PendingCallAction.Start(target.uid, CallType.AUDIO)) },
-                                onVideoCall = { requestCallAction(PendingCallAction.Start(target.uid, CallType.VIDEO)) },
                                 onDeleteConversation = {
                                     vm.deleteConversation(target.uid) {
                                         if ((route as? BerryRoute.PrivateChat)?.partnerUid == target.uid) {
@@ -1122,56 +1007,11 @@ private fun BerrySignedInApp(
                             )
                         }
 
-                        // Call History Bottom Sheet
-                        if (showCallHistory) {
-                            CallHistorySheet(
-                                myUid = user.uid,
-                                calls = callHistory,
-                                profileCache = mergedProfileCache,
-                                onCallBack = { targetUid, callType ->
-                                    showCallHistory = false
-                                    requestCallAction(PendingCallAction.Start(targetUid, callType))
-                                },
-                                onDismiss = { showCallHistory = false },
-                            )
-                        }
-
                         // Full-Screen Video Player Dialog
                         playingVideoFile?.let { file ->
                             FullScreenVideoDialog(
                                 videoFile = file,
                                 onDismiss = socialVm::closeVideoPlayer,
-                            )
-                        }
-
-                        // Full-Screen Active / Incoming WebRTC Call Overlay
-                        activeCall?.let { call ->
-                            val peerUid = call.peerUid(user.uid)
-                            CallScreen(
-                                call = call,
-                                myUid = user.uid,
-                                peerProfile = mergedProfileCache[peerUid],
-                                callManager = callManager,
-                                elapsedSec = callElapsedSec,
-                                onAccept = { requestCallAction(PendingCallAction.Accept(call)) },
-                                onDecline = { socialVm.declineIncomingCall(call) },
-                                onEnd = socialVm::endActiveCall,
-                                onToggleMute = socialVm::toggleMute,
-                                onToggleSpeaker = socialVm::toggleSpeaker,
-                                onToggleCamera = socialVm::toggleCamera,
-                                onSwitchCamera = socialVm::switchCamera,
-                                onToggleScreenShare = {
-                                    if (callManager?.isScreenSharing?.value == true) {
-                                        socialVm.stopScreenShare()
-                                    } else {
-                                        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-                                        if (mpm != null) {
-                                            screenShareLauncher.launch(mpm.createScreenCaptureIntent())
-                                        } else {
-                                            vm.emitMessage("Screen sharing is unavailable on this device.")
-                                        }
-                                    }
-                                },
                             )
                         }
                     }

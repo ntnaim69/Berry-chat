@@ -18,24 +18,17 @@ import com.example.R
 
 object ChatNotificationHelper {
     const val CHANNEL_MESSAGES = "berry_messages_v2"
-    const val CHANNEL_CALLS = "berry_calls_v1"
-    const val CHANNEL_SCREEN_SHARE = "berry_screen_share_v1"
 
-    // Legacy channel ID retained only so we can clean it up on Android 8+
+    // Legacy channel IDs retained only so we can clean them up on Android 8+
     private const val LEGACY_CHANNEL_MESSAGES = "berry_messages"
+    private const val LEGACY_CHANNEL_CALLS = "berry_calls_v1"
+    private const val LEGACY_CHANNEL_SCREEN_SHARE = "berry_screen_share_v1"
 
     const val EXTRA_PARTNER_UID = "extra_berry_partner_uid"
     const val EXTRA_GROUP_ID = "extra_berry_group_id"
-    const val EXTRA_CALL_ID = "extra_berry_call_id"
-    const val EXTRA_CALL_ACTION = "extra_berry_call_action"
-    const val CALL_ACTION_ANSWER = "ANSWER"
-    const val CALL_ACTION_DECLINE = "DECLINE"
 
     fun messageSoundUri(context: Context): Uri =
         Uri.parse("android.resource://${context.packageName}/${R.raw.berry_notification}")
-
-    fun ringtoneSoundUri(context: Context): Uri =
-        Uri.parse("android.resource://${context.packageName}/${R.raw.berry_ringtone}")
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -52,6 +45,8 @@ object ChatNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES) }
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CALLS) }
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_SCREEN_SHARE) }
 
             val msgAudio = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -68,33 +63,6 @@ object ChatNotificationHelper {
                 setSound(messageSoundUri(context), msgAudio)
             }
             nm.createNotificationChannel(msgChannel)
-
-            val callAudio = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val callChannel = NotificationChannel(
-                CHANNEL_CALLS,
-                "My Chat Incoming Calls",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Ringtones and alerts for incoming voice and video calls."
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 600, 400, 600)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
-                setSound(ringtoneSoundUri(context), callAudio)
-            }
-            nm.createNotificationChannel(callChannel)
-
-            val shareChannel = NotificationChannel(
-                CHANNEL_SCREEN_SHARE,
-                "Screen Sharing",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Shows while you are sharing your screen during a My Chat call."
-                setSound(null, null)
-            }
-            nm.createNotificationChannel(shareChannel)
         }
     }
 
@@ -145,64 +113,6 @@ object ChatNotificationHelper {
             intent = intent,
             soundUri = messageSoundUri(context),
         )
-    }
-
-    fun showIncomingCallNotification(
-        context: Context,
-        callId: String,
-        callerName: String,
-        isVideo: Boolean,
-    ): Boolean {
-        if (!hasNotificationPermission(context)) return false
-        ensureChannel(context)
-        val notifId = ("call_$callId").hashCode()
-
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_CALL_ID, callId)
-        }
-        val answerIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_CALL_ID, callId)
-            putExtra(EXTRA_CALL_ACTION, CALL_ACTION_ANSWER)
-        }
-        val declineIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_CALL_ID, callId)
-            putExtra(EXTRA_CALL_ACTION, CALL_ACTION_DECLINE)
-        }
-
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val openPi = PendingIntent.getActivity(context, notifId, openIntent, flags)
-        val answerPi = PendingIntent.getActivity(context, notifId + 1, answerIntent, flags)
-        val declinePi = PendingIntent.getActivity(context, notifId + 2, declineIntent, flags)
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_CALLS)
-            .setSmallIcon(R.drawable.ic_stat_berry)
-            .setContentTitle(callerName.ifBlank { "My Chat" })
-            .setContentText(if (isVideo) "Incoming video call…" else "Incoming voice call…")
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(ringtoneSoundUri(context))
-            .setOngoing(true)
-            .setAutoCancel(true)
-            .setFullScreenIntent(openPi, true)
-            .setContentIntent(openPi)
-            .addAction(R.drawable.ic_stat_berry, "Decline", declinePi)
-            .addAction(R.drawable.ic_stat_berry, "Answer", answerPi)
-            .build()
-
-        return runCatching {
-            NotificationManagerCompat.from(context).notify(notifId, notification)
-            true
-        }.getOrDefault(false)
-    }
-
-    fun cancelCallNotification(context: Context, callId: String) {
-        runCatching {
-            NotificationManagerCompat.from(context).cancel(("call_$callId").hashCode())
-        }
     }
 
     private fun postNotification(

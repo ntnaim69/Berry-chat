@@ -44,7 +44,6 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MenuBook
@@ -178,7 +177,6 @@ fun ChatListScreen(
     onOpenGroup: (String) -> Unit = {},
     onOpenNaimAi: () -> Unit = {},
     onOpenNovels: () -> Unit = {},
-    onOpenCallHistory: () -> Unit = {},
     onSaveNote: (String) -> Unit = {},
     onDeleteNote: () -> Unit = {},
     onReplyToNote: (authorUid: String, noteText: String, reply: String) -> Unit = { _, _, _ -> },
@@ -439,12 +437,6 @@ fun ChatListScreen(
                     .weight(1f)
                     .clickable(onClick = onOpenOwnProfile)
                     .testTag("chatlist_own_avatar_button"),
-            )
-            LiquidGlassIconButton(
-                icon = Icons.Rounded.History,
-                contentDescription = "Call history",
-                onClick = onOpenCallHistory,
-                modifier = Modifier.testTag("chatlist_call_history_button"),
             )
             LiquidGlassIconButton(
                 icon = Icons.Rounded.Search,

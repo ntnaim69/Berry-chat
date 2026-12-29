@@ -347,51 +347,6 @@ data class GroupChat(
     fun displayNameFor(uid: String, fallback: String): String =
         nicknames[uid]?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
 }
-
-object CallType {
-    const val AUDIO = "AUDIO"
-    const val VIDEO = "VIDEO"
-}
-
-object CallStatus {
-    const val RINGING = "RINGING"
-    const val ACTIVE = "ACTIVE"
-    const val ENDED = "ENDED"
-    const val DECLINED = "DECLINED"
-    const val MISSED = "MISSED"
-
-    fun isTerminal(status: String): Boolean =
-        status == ENDED || status == DECLINED || status == MISSED
-}
-
-@Keep
-@IgnoreExtraProperties
-data class CallSession(
-    @DocumentId val id: String = "",
-    val memberUids: List<String> = emptyList(),
-    val callerUid: String = "",
-    val calleeUid: String = "",
-    val callType: String = CallType.AUDIO,
-    val status: String = CallStatus.RINGING,
-    val offer: String? = null,
-    val answer: String? = null,
-    val createdAt: Timestamp? = null,
-    val updatedAt: Timestamp? = null,
-) {
-    fun peerUid(myUid: String): String = if (callerUid == myUid) calleeUid else callerUid
-    fun isCaller(myUid: String): Boolean = callerUid == myUid
-    fun isVideo(): Boolean = callType == CallType.VIDEO
-}
-
-data class IceCandidateDoc(
-    val id: String = "",
-    val memberUids: List<String> = emptyList(),
-    val senderUid: String = "",
-    val candidate: String = "",
-    val sdpMid: String = "",
-    val sdpMLineIndex: Int = 0,
-)
-
 @Keep
 @IgnoreExtraProperties
 data class AiChatMessage(

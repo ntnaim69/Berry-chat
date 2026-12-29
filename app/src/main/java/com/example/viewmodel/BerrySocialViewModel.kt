@@ -1,19 +1,13 @@
 package com.example.viewmodel
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.data.CallSignalingRepository
 import com.example.data.ChatNotificationHelper
-import com.example.data.RingtonePlayer
 import com.example.data.SocialGroupRepository
 import com.example.data.VideoMediaHelper
-import com.example.data.WebRtcCallManager
-import com.example.model.CallSession
-import com.example.model.CallStatus
 import com.example.model.ChatMessage
 import com.example.model.EncodedMedia
 import com.example.model.EncodedVideo
@@ -27,9 +21,7 @@ import com.example.model.StoryItem
 import com.example.model.UserNote
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,22 +40,15 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BerrySocialViewModel(
     val myUid: String,
     private val appContext: Context,
     private val socialRepo: SocialGroupRepository,
-    private val callRepo: CallSignalingRepository,
 ) : ViewModel() {
-
-    companion object {
-        private const val INCOMING_CALL_FRESH_MS = 90_000L
-    }
 
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
@@ -75,13 +60,6 @@ class BerrySocialViewModel(
     private var notifyMessagesEnabled = true
     private var blockedUidsSet: Set<String> = emptySet()
     private var isAppForeground = true
-    private var callerNameResolver: (String) -> String = { "My Chat user" }
-    private val ringtonePlayer = RingtonePlayer(appContext)
-    private var lastRingingCallId: String? = null
-
-    fun setCallerNameResolver(resolver: (String) -> String) {
-        callerNameResolver = resolver
-    }
 
     fun updateNotificationPrefs(enabled: Boolean, blocked: Set<String>) {
         notifyMessagesEnabled = enabled
@@ -219,75 +197,6 @@ class BerrySocialViewModel(
     private val _playingVideoFile = MutableStateFlow<File?>(null)
     val playingVideoFile: StateFlow<File?> = _playingVideoFile.asStateFlow()
 
-    // --- Call state ---
-    private val _activeCall = MutableStateFlow<CallSession?>(null)
-    val activeCall: StateFlow<CallSession?> = _activeCall.asStateFlow()
-
-    private val _callManager = MutableStateFlow<WebRtcCallManager?>(null)
-    val callManager: StateFlow<WebRtcCallManager?> = _callManager.asStateFlow()
-
-    private val _callElapsedSec = MutableStateFlow(0)
-    val callElapsedSec: StateFlow<Int> = _callElapsedSec.asStateFlow()
-
-    private val _callHistory = MutableStateFlow<List<CallSession>>(emptyList())
-    val callHistory: StateFlow<List<CallSession>> = _callHistory.asStateFlow()
-
-    private val dismissedCallIds = ConcurrentHashMap.newKeySet<String>()
-    private var currentCallId: String? = null
-    private var callDocReady: Boolean = false
-    private val pendingLocalCandidates = mutableListOf<Triple<String, String, Int>>()
-    private var callDocJob: Job? = null
-    private var remoteCandJob: Job? = null
-    private var callTimerJob: Job? = null
-
-    init {
-        viewModelScope.launch {
-            _retryTick.flatMapLatest {
-                callRepo.observeCalls(myUid)
-                    .retryWhen { cause, attempt ->
-                        if (isTransientError(cause) && attempt < 6) {
-                            delay(1_500L * (attempt + 1))
-                            true
-                        } else false
-                    }
-                    .catch { e -> if (e is CancellationException && e.cause == null) throw e }
-            }.collect { sessions ->
-                _callHistory.value = sessions.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                if (currentCallId != null) return@collect
-                val now = System.currentTimeMillis()
-                val incoming = sessions.firstOrNull { call ->
-                    call.calleeUid == myUid &&
-                        call.status == CallStatus.RINGING &&
-                        !dismissedCallIds.contains(call.id) &&
-                        !blockedUidsSet.contains(call.callerUid) &&
-                        isCallFresh(call, now)
-                }
-                if (incoming != null) {
-                    _activeCall.value = incoming
-                    if (lastRingingCallId != incoming.id) {
-                        lastRingingCallId = incoming.id
-                        ringtonePlayer.start()
-                        ChatNotificationHelper.showIncomingCallNotification(
-                            context = appContext,
-                            callId = incoming.id,
-                            callerName = callerNameResolver(incoming.callerUid),
-                            isVideo = incoming.isVideo(),
-                        )
-                    }
-                } else if (_activeCall.value?.calleeUid == myUid && _activeCall.value?.status == CallStatus.RINGING) {
-                    stopIncomingAlerts()
-                    _activeCall.value = null
-                }
-            }
-        }
-    }
-
-    private fun stopIncomingAlerts() {
-        lastRingingCallId?.let { ChatNotificationHelper.cancelCallNotification(appContext, it) }
-        lastRingingCallId = null
-        ringtonePlayer.stop()
-    }
-
     private fun handleIncomingGroupNotifications(list: List<GroupChat>) {
         if (!initialGroupsLoaded) {
             initialGroupsLoaded = true
@@ -329,11 +238,6 @@ class BerrySocialViewModel(
                 emit("$grpLabel • $senderName: ${preview.take(48)}")
             }
         }
-    }
-
-    private fun isCallFresh(call: CallSession, nowMs: Long): Boolean {
-        val stamp = call.createdAt?.toDate()?.time ?: return true
-        return (nowMs - stamp) <= INCOMING_CALL_FRESH_MS
     }
 
     private fun emit(msg: String) {
@@ -734,284 +638,14 @@ class BerrySocialViewModel(
         }
     }
 
-    // --- WebRTC Call Actions ---
-
-    fun startCall(partnerUid: String, callType: String) {
-        if (partnerUid.isBlank() || partnerUid == myUid || currentCallId != null) return
-        val callId = CallSignalingRepository.generateCallId()
-        val members = listOf(myUid, partnerUid).sorted()
-        val isVideo = callType == com.example.model.CallType.VIDEO
-
-        currentCallId = callId
-        callDocReady = false
-        synchronized(pendingLocalCandidates) { pendingLocalCandidates.clear() }
-        val manager = WebRtcCallManager(appContext)
-        _callManager.value = manager
-        _callElapsedSec.value = 0
-        _activeCall.value = CallSession(
-            id = callId,
-            memberUids = members,
-            callerUid = myUid,
-            calleeUid = partnerUid,
-            callType = callType,
-            status = CallStatus.RINGING,
-        )
-
-        manager.startAsCaller(
-            isVideo = isVideo,
-            onOfferReady = { offerSdp ->
-                viewModelScope.launch {
-                    val res = callRepo.createCall(callId, myUid, partnerUid, callType, offerSdp)
-                    if (currentCallId != callId) return@launch
-                    if (res.isFailure) {
-                        emit(res.exceptionOrNull()?.message ?: "Could not start call.")
-                        cleanupCallLocally()
-                    } else {
-                        callDocReady = true
-                        flushLocalCandidates(callId, isCaller = true, members = members)
-                        watchCallLifecycle(callId, isCaller = true)
-                    }
-                }
-            },
-            onIceCandidate = { cand, mid, idx ->
-                queueOrSendLocalCandidate(callId, isCaller = true, members = members, cand = cand, mid = mid, idx = idx)
-            },
-            onError = { err ->
-                viewModelScope.launch {
-                    if (currentCallId == callId) {
-                        emit(err)
-                        endActiveCall()
-                    }
-                }
-            },
-        )
-    }
-
-    fun acceptIncomingCall(call: CallSession) {
-        if (currentCallId != null) return
-        stopIncomingAlerts()
-        val offer = call.offer
-        if (offer.isNullOrBlank()) {
-            emit("Call offer unavailable.")
-            declineIncomingCall(call)
-            return
-        }
-        currentCallId = call.id
-        callDocReady = false
-        synchronized(pendingLocalCandidates) { pendingLocalCandidates.clear() }
-        val manager = WebRtcCallManager(appContext)
-        _callManager.value = manager
-        _callElapsedSec.value = 0
-        _activeCall.value = call.copy(status = CallStatus.ACTIVE)
-
-        watchCallLifecycle(call.id, isCaller = false)
-        manager.startAsCallee(
-            isVideo = call.isVideo(),
-            offerSdp = offer,
-            onAnswerReady = { answerSdp ->
-                viewModelScope.launch {
-                    val res = callRepo.answerCall(call.id, answerSdp)
-                    if (currentCallId != call.id) return@launch
-                    if (res.isFailure) {
-                        emit(res.exceptionOrNull()?.message ?: "Could not answer call.")
-                        cleanupCallLocally()
-                    } else {
-                        callDocReady = true
-                        flushLocalCandidates(call.id, isCaller = false, members = call.memberUids)
-                        startCallTimer()
-                    }
-                }
-            },
-            onIceCandidate = { cand, mid, idx ->
-                queueOrSendLocalCandidate(call.id, isCaller = false, members = call.memberUids, cand = cand, mid = mid, idx = idx)
-            },
-            onError = { err ->
-                viewModelScope.launch {
-                    if (currentCallId == call.id) {
-                        emit(err)
-                        endActiveCall()
-                    }
-                }
-            },
-        )
-    }
-
-    private fun queueOrSendLocalCandidate(
-        callId: String,
-        isCaller: Boolean,
-        members: List<String>,
-        cand: String,
-        mid: String,
-        idx: Int,
-    ) {
-        if (currentCallId != callId) return
-        val shouldSendNow = synchronized(pendingLocalCandidates) {
-            if (callDocReady) {
-                true
-            } else {
-                if (pendingLocalCandidates.size < 64) {
-                    pendingLocalCandidates.add(Triple(cand, mid, idx))
-                }
-                false
-            }
-        }
-        if (shouldSendNow) {
-            viewModelScope.launch {
-                callRepo.addIceCandidate(callId, isCaller, members, myUid, cand, mid, idx)
-            }
-        }
-    }
-
-    private fun flushLocalCandidates(callId: String, isCaller: Boolean, members: List<String>) {
-        val buffered = synchronized(pendingLocalCandidates) {
-            val copy = pendingLocalCandidates.toList()
-            pendingLocalCandidates.clear()
-            copy
-        }
-        if (buffered.isEmpty()) return
-        viewModelScope.launch {
-            buffered.forEach { (cand, mid, idx) ->
-                if (currentCallId != callId) return@launch
-                callRepo.addIceCandidate(callId, isCaller, members, myUid, cand, mid, idx)
-            }
-        }
-    }
-
-    fun declineIncomingCall(call: CallSession) {
-        stopIncomingAlerts()
-        dismissedCallIds.add(call.id)
-        if (_activeCall.value?.id == call.id) {
-            _activeCall.value = null
-        }
-        viewModelScope.launch {
-            callRepo.updateCallStatus(call.id, CallStatus.DECLINED)
-        }
-    }
-
-    fun handleCallNotificationAction(callId: String, action: String?) {
-        val target = _callHistory.value.firstOrNull { it.id == callId }
-            ?: _activeCall.value?.takeIf { it.id == callId }
-            ?: return
-        when (action) {
-            ChatNotificationHelper.CALL_ACTION_DECLINE -> declineIncomingCall(target)
-            ChatNotificationHelper.CALL_ACTION_ANSWER -> acceptIncomingCall(target)
-        }
-    }
-
-    fun endActiveCall() {
-        val call = _activeCall.value
-        val id = currentCallId ?: call?.id
-        if (id != null) {
-            dismissedCallIds.add(id)
-            val nextStatus = if (call?.status == CallStatus.RINGING && call.callerUid == myUid) {
-                CallStatus.MISSED
-            } else {
-                CallStatus.ENDED
-            }
-            viewModelScope.launch {
-                callRepo.updateCallStatus(id, nextStatus)
-            }
-        }
-        cleanupCallLocally()
-    }
-
-    private fun watchCallLifecycle(callId: String, isCaller: Boolean) {
-        callDocJob?.cancel()
-        callDocJob = viewModelScope.launch {
-            callRepo.observeCall(callId)
-                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
-                .collect { session ->
-                    if (session == null) {
-                        cleanupCallLocally()
-                        return@collect
-                    }
-                    _activeCall.value = session
-                    if (CallStatus.isTerminal(session.status)) {
-                        dismissedCallIds.add(callId)
-                        cleanupCallLocally()
-                        return@collect
-                    }
-                    if (isCaller && !session.answer.isNullOrBlank()) {
-                        _callManager.value?.setRemoteAnswer(session.answer)
-                        if (callTimerJob == null) startCallTimer()
-                    }
-                }
-        }
-
-        remoteCandJob?.cancel()
-        remoteCandJob = viewModelScope.launch {
-            callRepo.observeRemoteCandidates(callId, isCaller, myUid)
-                .catch { e -> if (e is CancellationException && e.cause == null) throw e }
-                .collect { cand ->
-                    _callManager.value?.addRemoteIceCandidate(cand)
-                }
-        }
-    }
-
-    private fun startCallTimer() {
-        callTimerJob?.cancel()
-        callTimerJob = viewModelScope.launch {
-            var sec = 0
-            while (isActive) {
-                _callElapsedSec.value = sec
-                delay(1_000L)
-                sec++
-            }
-        }
-    }
-
-    private fun cleanupCallLocally(releaseAsync: Boolean = true) {
-        stopIncomingAlerts()
-        callDocJob?.cancel()
-        callDocJob = null
-        remoteCandJob?.cancel()
-        remoteCandJob = null
-        callTimerJob?.cancel()
-        callTimerJob = null
-        callDocReady = false
-        synchronized(pendingLocalCandidates) { pendingLocalCandidates.clear() }
-        val mgr = _callManager.value
-        _callManager.value = null
-        currentCallId = null
-        _activeCall.value = null
-        _callElapsedSec.value = 0
-        if (mgr != null) {
-            if (releaseAsync) {
-                viewModelScope.launch(Dispatchers.Default) { mgr.release() }
-            } else {
-                mgr.release()
-            }
-        }
-    }
-
-    fun toggleMute() = _callManager.value?.toggleMute()
-    fun toggleSpeaker() = _callManager.value?.toggleSpeaker()
-    fun toggleCamera() = _callManager.value?.toggleCamera()
-    fun switchCamera() = _callManager.value?.switchCamera()
-
-    fun startScreenShare(projectionData: Intent) {
-        _callManager.value?.startScreenShare(projectionData) { err -> emit(err) }
-    }
-
-    fun stopScreenShare() {
-        _callManager.value?.stopScreenShare()
-    }
-
-    override fun onCleared() {
-        stopIncomingAlerts()
-        cleanupCallLocally(releaseAsync = false)
-        super.onCleared()
-    }
-
     class Factory(
         private val uid: String,
         private val appContext: Context,
         private val socialRepo: SocialGroupRepository,
-        private val callRepo: CallSignalingRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return BerrySocialViewModel(uid, appContext, socialRepo, callRepo) as T
+            return BerrySocialViewModel(uid, appContext, socialRepo) as T
         }
     }
 }

@@ -35,19 +35,7 @@ class BerryMessagingService : FirebaseMessagingService() {
         val type = data["type"].orEmpty()
 
         when (type) {
-            "CALL" -> {
-                val callId = data["callId"].orEmpty()
-                val callerName = data["callerName"] ?: message.notification?.title ?: "My Chat"
-                val isVideo = data["callType"] == "VIDEO"
-                if (callId.isNotBlank()) {
-                    ChatNotificationHelper.showIncomingCallNotification(
-                        context = applicationContext,
-                        callId = callId,
-                        callerName = callerName,
-                        isVideo = isVideo,
-                    )
-                }
-            }
+            "CALL" -> Unit
 
             "GROUP" -> {
                 val groupId = data["groupId"].orEmpty()
